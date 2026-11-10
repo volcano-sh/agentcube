@@ -205,12 +205,24 @@ func (s *Server) newHTTPServer(addr string) *http.Server {
 
 // Start starts the Router API server
 func (s *Server) Start(ctx context.Context) error {
+	if s.config.EnableTLS && (s.config.TLSCert == "" || s.config.TLSKey == "") {
+		return fmt.Errorf("TLS enabled but cert/key not provided")
+	}
+
 	addr := ":" + s.config.Port
 	s.httpServer = s.newHTTPServer(addr)
 
+	shutdownDone := make(chan struct{})
+	serveDone := make(chan struct{})
+
 	// Listen for shutdown signal in goroutine
 	go func() {
-		<-ctx.Done()
+		defer close(shutdownDone)
+		select {
+		case <-ctx.Done():
+		case <-serveDone:
+			return
+		}
 		klog.Info("Shutting down Router server...")
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -227,13 +239,12 @@ func (s *Server) Start(ctx context.Context) error {
 	// Start HTTP or HTTPS server
 	var err error
 	if s.config.EnableTLS {
-		if s.config.TLSCert == "" || s.config.TLSKey == "" {
-			return fmt.Errorf("TLS enabled but cert/key not provided")
-		}
 		err = s.httpServer.ListenAndServeTLS(s.config.TLSCert, s.config.TLSKey)
 	} else {
 		err = s.httpServer.ListenAndServe()
 	}
+	close(serveDone)
+	<-shutdownDone
 
 	if err != nil && err != http.ErrServerClosed {
 		return err

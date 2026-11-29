@@ -251,7 +251,7 @@ func (c *TokenCache) Get(token string) (found bool, authenticated bool, username
 		return false, false, ""
 	}
 
-	// Hard expiry: if the JWT carries an exp claim, honour it regardless of
+	// Hard expiry: if the JWT carries an exp claim, honor it regardless of
 	// how recently the token was used. This prevents a continuously-used token
 	// from staying cached as authenticated after the JWT has expired.
 	if !entry.tokenExpiry.IsZero() && time.Now().After(entry.tokenExpiry) {

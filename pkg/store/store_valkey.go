@@ -191,8 +191,6 @@ func (vs *valkeyStore) StoreSandbox(ctx context.Context, sandboxStore *types.San
 	commands = append(commands, vs.cli.B().Setnx().Key(sessionKey).Value(string(b)).Build())
 	commands = append(commands, vs.cli.B().Zadd().Key(vs.expiryIndexKey).ScoreMember().
 		ScoreMember(float64(sandboxStore.ExpiresAt.Unix()), sandboxStore.SessionID).Build())
-	commands = append(commands, vs.cli.B().Zadd().Key(vs.idleExpiryIndexKey).ScoreMember().
-		ScoreMember(float64(sandboxStore.IdleExpiryTime(sandboxStore.CreatedAt).Unix()), sandboxStore.SessionID).Build())
 
 	for i, resp := range vs.cli.DoMulti(ctx, commands...) {
 		if err = resp.Error(); err != nil {

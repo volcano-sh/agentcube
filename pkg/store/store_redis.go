@@ -168,10 +168,6 @@ func (rs *redisStore) StoreSandbox(ctx context.Context, sandboxRedis *types.Sand
 		Score:  float64(sandboxRedis.ExpiresAt.Unix()),
 		Member: sandboxRedis.SessionID,
 	})
-	pipe.ZAdd(ctx, rs.idleExpiryIndexKey, redisv9.Z{
-		Score:  float64(sandboxRedis.IdleExpiryTime(sandboxRedis.CreatedAt).Unix()),
-		Member: sandboxRedis.SessionID,
-	})
 
 	cmder, err := pipe.Exec(ctx)
 	if err != nil {

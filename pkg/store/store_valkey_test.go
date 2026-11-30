@@ -192,7 +192,12 @@ func TestValkeyStore_GetSandboxBySessionID(t *testing.T) {
 	assert.NoError(t, err, "ZScore expiry should not be error")
 
 	_, err = mr.ZScore(c.idleExpiryIndexKey, sandboxStoreStruct.SessionID)
+	assert.True(t, errors.Is(err, miniredis.ErrKeyNotFound), "StoreSandbox should not index idle expiry before ready")
+
+	err = c.UpdateSessionLastActivity(ctx, sandboxStoreStruct.SessionID, time.Now())
 	assert.NoError(t, err)
+
+	_, err = mr.ZScore(c.idleExpiryIndexKey, sandboxStoreStruct.SessionID)
 	assert.NoError(t, err, "ZScore idle expiry should not be error")
 
 	err = c.DeleteSandboxBySessionID(ctx, "TestValkeyStore_GetSandboxBySessionID-SID-01")

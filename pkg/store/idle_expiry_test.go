@@ -47,19 +47,24 @@ func TestIdleExpiry(t *testing.T) {
 					t.Run(timeout.String(), func(t *testing.T) {
 						client, mr := setup(t)
 						t.Cleanup(func() { _ = client.Close() })
+						ctx := context.Background()
 						sandbox := newTestSandbox("sandbox", "session", time.Now().Add(48*time.Hour))
 						sandbox.IdleTimeout = metav1.Duration{Duration: timeout}
-						// Use an older creation time so silently initializing activity
-						// to now cannot accidentally satisfy the deadline assertion.
 						sandbox.CreatedAt = time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
-						require.NoError(t, client.StoreSandbox(context.Background(), sandbox))
+						require.NoError(t, client.StoreSandbox(ctx, sandbox))
+						// StoreSandbox leaves the session out of session:idle_expiry until ready.
+						_, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
+						require.Error(t, err)
+
+						readyAt := sandbox.CreatedAt.Add(50 * time.Second)
+						require.NoError(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, readyAt))
 						score, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
 						require.NoError(t, err)
 						effectiveTimeout := timeout
 						if effectiveTimeout == 0 {
 							effectiveTimeout = types.DefaultSandboxIdleTimeout
 						}
-						require.Equal(t, sandbox.CreatedAt.Add(effectiveTimeout).Unix(), int64(score))
+						require.Equal(t, readyAt.Add(effectiveTimeout).Unix(), int64(score))
 						data, err := mr.Get("session:" + sandbox.SessionID)
 						require.NoError(t, err)
 						require.NotContains(t, data, `"lastActivityAt"`)
@@ -103,6 +108,7 @@ func TestIdleExpiry(t *testing.T) {
 				require.NoError(t, client.StoreSandbox(ctx, sandbox))
 				original, err := mr.Get("session:" + sandbox.SessionID)
 				require.NoError(t, err)
+				require.NoError(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, now.Add(-types.DefaultSandboxIdleTimeout)))
 				results, err := client.ListInactiveSandboxes(ctx, now, 1)
 				require.NoError(t, err)
 				require.Len(t, results, 1)
@@ -153,7 +159,7 @@ func TestIdleExpiry(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					stale := *sandbox
-					stale.Status = "updated"
+					stale.Name = "updated"
 					errs <- client.UpdateSandbox(ctx, &stale)
 				}()
 				wg.Wait()
@@ -165,7 +171,7 @@ func TestIdleExpiry(t *testing.T) {
 				require.NoError(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, base))
 				stored, err := client.GetSandboxBySessionID(ctx, sandbox.SessionID)
 				require.NoError(t, err)
-				require.Equal(t, "updated", stored.Status)
+				require.Equal(t, "updated", stored.Name)
 				require.True(t, sandbox.ExpiresAt.Equal(stored.ExpiresAt))
 				score, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
 				require.NoError(t, err)
@@ -182,6 +188,41 @@ func TestIdleExpiry(t *testing.T) {
 				require.False(t, mr.Exists("session:"+sandbox.SessionID))
 				_, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
 				require.Error(t, err)
+			})
+
+			t.Run("idle timeout starts when initialized after provisioning", func(t *testing.T) {
+				client, mr := setup(t)
+				t.Cleanup(func() { _ = client.Close() })
+				ctx := context.Background()
+				createdAt := time.Now().UTC().Add(-50 * time.Second).Truncate(time.Second)
+				sandbox := newTestSandbox("sandbox", "creating-session", createdAt.Add(time.Hour))
+				sandbox.CreatedAt = createdAt
+				sandbox.Status = "creating"
+				sandbox.IdleTimeout = metav1.Duration{Duration: 30 * time.Second}
+				require.NoError(t, client.StoreSandbox(ctx, sandbox))
+
+				// Hard expiry is indexed, but idle expiry is not while creating.
+				_, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
+				require.Error(t, err)
+				results, err := client.ListInactiveSandboxes(ctx, time.Now().UTC(), 10)
+				require.NoError(t, err)
+				require.Empty(t, results)
+
+				// Once ready, idle timeout starts from the ready timestamp.
+				readyAt := createdAt.Add(50 * time.Second)
+				sandbox.Status = "ready"
+				require.NoError(t, client.UpdateSandbox(ctx, sandbox))
+				require.NoError(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, readyAt))
+				score, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
+				require.NoError(t, err)
+				require.Equal(t, readyAt.Add(30*time.Second).Unix(), int64(score))
+				results, err = client.ListInactiveSandboxes(ctx, readyAt.Add(29*time.Second), 10)
+				require.NoError(t, err)
+				require.Empty(t, results)
+				results, err = client.ListInactiveSandboxes(ctx, readyAt.Add(30*time.Second), 10)
+				require.NoError(t, err)
+				require.Len(t, results, 1)
+				require.Equal(t, sandbox.SessionID, results[0].SessionID)
 			})
 		})
 	}

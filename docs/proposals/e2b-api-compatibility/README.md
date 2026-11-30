@@ -58,7 +58,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
                └── Existing Router Gin Engine (rejects E2B sessions)
 ```
 
-### Supported API Surface (Phase 1)
+### Supported API Surface
 
 | Layer | Endpoints | Notes |
 | :--- | :--- | :--- |
@@ -77,8 +77,8 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 ### 2. WorkloadManager and Store Contract
 
 - **Ownership & `WorkloadKind`**: API keys in `e2b-api-keys` (SHA-256 hex) map to `(ownerId, namespace)`, which Router forwards via signed `X-AgentCube-User-Identity`. WorkloadManager persists `WorkloadKind` and `MaxExpiresAt` on `SandboxInfo` and enforces owner, namespace, and kind checks on `PATCH /ttl` and `DELETE`.
-- **Direct Store reads**: Router reads `ListActiveSandboxes` (`owner:<ownerID>:sessions`) and `GetSandboxBySessionID` directly from Redis/Valkey instead of adding pass-through GET endpoints on WorkloadManager.
-- **Cluster-safe TTL updates & idle opt-out**: `UpdateSandboxExpiry` updates the session record (`SetXX`) and expiry index (`ZAdd`) in both Redis and Valkey without multi-key Lua scripts. Sessions with `DisableIdleTimeout: true` are skipped in `UpdateSessionLastActivity` and GC idle checks so they are governed strictly by `ExpiresAt`, while direct CodeInterpreter `ShutdownTime` is capped at `MaxSessionDuration`.
+- **Direct Store reads**: Router reads `ListActiveSandboxes` (`owner:<ownerID>:sessions`) and `GetSandboxBySessionID` directly from Redis/Valkey.
+- **Cluster-safe TTL updates & idle opt-out**: `UpdateSandboxExpiry` updates the session record (`SetXX`) and expiry index (`ZAdd`) in both Redis and Valkey. Sessions with `DisableIdleTimeout: true` are skipped in `UpdateSessionLastActivity` and GC idle checks so they are governed strictly by `ExpiresAt`, while direct CodeInterpreter `ShutdownTime` is capped at `MaxSessionDuration`.
 - **Session IDs**: Reuses AgentCube's 36-char UUID `SessionID` as `sandboxID` (`<port>-<uuid>` stays under the 63-char DNS label limit).
 
 ### 3. In-Sandbox Runtime, Proxy Guards, and Templates
@@ -104,6 +104,6 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 ## Implementation Plan
 
-- **Phase 1 — Lifecycle & Store Primitives**: `TTL`/`Metadata`/`DisableIdleTimeout`/`WorkloadKind`/`MaxExpiresAt`, Redis/Valkey `UpdateSandboxExpiry` and `ListActiveSandboxes`, `UpdateSessionLastActivity` idle-exempt skip, and WorkloadManager `PATCH /v1/code-interpreter/sessions/:sessionId/ttl`.
-- **Phase 2 — Router E2B Module**: `--enable-e2b` / `--e2b-domain` Host dispatch, native E2B-session rejection, Platform API + Router-side `envd /init`, API key Secret auth, read-only `CodeInterpreter` informer, `--enable-auth` Router delegation, data-plane proxy, and Helm RBAC/TLS docs.
-- **Phase 3 — Reference Image & E2E**: `envd` + `code-interpreter` Dockerfile/manifests with NetworkPolicy and official `e2b` / `e2b-code-interpreter` SDK Kind E2E tests.
+- **Phase 1 — Core Lifecycle & Store Primitives**: Add generic session TTL updates, owner-indexed active listing, idle-GC opt-out, and ownership/kind enforcement in Store and WorkloadManager.
+- **Phase 2 — Built-in Router E2B Support**: Add Host-based dispatch, E2B control-plane APIs with `envd /init`, API key Secret auth, streaming data-plane proxy, and Helm RBAC/TLS configuration in `agentcube-router`.
+- **Phase 3 — Reference Image & E2E**: Publish reference `envd` + `code-interpreter` template manifests (with Pod NetworkPolicy) and official `e2b` / `e2b-code-interpreter` SDK E2E tests.

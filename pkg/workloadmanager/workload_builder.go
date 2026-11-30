@@ -151,13 +151,19 @@ type buildSandboxClaimParams struct {
 	ownerReference *metav1.OwnerReference
 }
 
+// configuredMaxSessionDuration returns the workload's configured maximum session lifetime
+// or DefaultSandboxTTL when none is configured.
+func configuredMaxSessionDuration(maxSessionDuration *metav1.Duration) time.Duration {
+	if maxSessionDuration != nil && maxSessionDuration.Duration > 0 {
+		return maxSessionDuration.Duration
+	}
+	return DefaultSandboxTTL
+}
+
 // effectiveSessionTTL applies the workload configuration as the hard upper
 // bound for a client-requested session lifetime.
 func effectiveSessionTTL(requestedTTL time.Duration, maxSessionDuration *metav1.Duration) time.Duration {
-	configuredTTL := DefaultSandboxTTL
-	if maxSessionDuration != nil && maxSessionDuration.Duration > 0 {
-		configuredTTL = maxSessionDuration.Duration
-	}
+	configuredTTL := configuredMaxSessionDuration(maxSessionDuration)
 	if requestedTTL > 0 && requestedTTL < configuredTTL {
 		return requestedTTL
 	}
@@ -311,10 +317,11 @@ func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, r
 
 	sandbox := buildSandboxObject(buildParams)
 	entry := &sandboxEntry{
-		Kind:        types.SandboxKind,
-		Ports:       agentRuntimeObj.Spec.Ports,
-		SessionID:   sessionID,
-		IdleTimeout: idleTimeout,
+		Kind:         types.SandboxKind,
+		WorkloadKind: types.AgentRuntimeKind,
+		Ports:        agentRuntimeObj.Spec.Ports,
+		SessionID:    sessionID,
+		IdleTimeout:  idleTimeout,
 	}
 	return sandbox, entry, nil
 }
@@ -356,11 +363,17 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 		idleTimeout = codeInterpreterObj.Spec.SessionTimeout.Duration
 	}
 
+	now := time.Now()
+	maxDuration := configuredMaxSessionDuration(codeInterpreterObj.Spec.MaxSessionDuration)
 	sandboxEntry := &sandboxEntry{
-		Kind:        types.SandboxKind,
-		Ports:       codeInterpreterObj.Spec.Ports,
-		SessionID:   sessionID,
-		IdleTimeout: idleTimeout,
+		Kind:               types.SandboxKind,
+		WorkloadKind:       types.CodeInterpreterKind,
+		Ports:              codeInterpreterObj.Spec.Ports,
+		SessionID:          sessionID,
+		IdleTimeout:        idleTimeout,
+		MaxSessionDuration: maxDuration,
+		ExpiresAt:          now.Add(effectiveTTL),
+		MaxExpiresAt:       now.Add(maxDuration),
 	}
 
 	// Set default port for code interpreter if not configured
@@ -442,4 +455,22 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 	}
 	sandbox := buildSandboxObject(buildParams)
 	return sandbox, nil, sandboxEntry, nil
+}
+
+func applyCodeInterpreterRequestOptions(sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, entry *sandboxEntry, req *types.CreateSandboxRequest) {
+	if entry == nil || req == nil {
+		return
+	}
+
+	// For directly created CodeInterpreter sessions where TTL can be extended up to MaxSessionDuration,
+	// set the Kubernetes Sandbox ShutdownTime to MaxSessionDuration as a cluster safety cap
+	// while keeping the active deadline in the session store.
+	if sandbox != nil && sandboxClaim == nil {
+		maxDuration := entry.MaxSessionDuration
+		if maxDuration <= 0 {
+			maxDuration = DefaultSandboxTTL
+		}
+		capTime := metav1.NewTime(time.Now().Add(maxDuration))
+		sandbox.Spec.ShutdownTime = &capTime
+	}
 }

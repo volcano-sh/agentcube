@@ -28,14 +28,16 @@ const DefaultSandboxIdleTimeout = 15 * time.Minute
 
 type SandboxInfo struct {
 	Kind             string              `json:"kind"`
+	WorkloadKind     string              `json:"workloadKind,omitempty"`
 	SandboxID        string              `json:"sandboxId"`
 	SandboxNamespace string              `json:"sandboxNamespace"`
 	Name             string              `json:"name"`
-	EntryPoints      []SandboxEntryPoint `json:"entryPoints"`
+	EntryPoints      []SandboxEntryPoint `json:"entryPoints,omitempty"`
 	SessionID        string              `json:"sessionId"`
 	OwnerID          string              `json:"ownerId,omitempty"`
 	CreatedAt        time.Time           `json:"createdAt"`
 	ExpiresAt        time.Time           `json:"expiresAt"`
+	MaxExpiresAt     time.Time           `json:"maxExpiresAt,omitempty"`
 	// IdleTimeout is the per-sandbox idle timeout configured via SessionTimeout on the
 	// AgentRuntime or CodeInterpreter spec. It is stored in the JSON blob so activity
 	// updates can compute the session's idle expiry deadline.
@@ -80,6 +82,42 @@ type CreateSandboxResponse struct {
 	SandboxName string              `json:"sandboxName"`
 	EntryPoints []SandboxEntryPoint `json:"entryPoints"`
 	OwnerID     string              `json:"ownerId,omitempty"`
+	CreatedAt   time.Time           `json:"createdAt,omitempty"`
+	ExpiresAt   time.Time           `json:"expiresAt,omitempty"`
+}
+
+type UpdateSandboxTTLRequest struct {
+	// TTL is the requested lifetime in seconds from now.
+	TTL int64 `json:"ttl"`
+	// Mode controls how the new expiration is applied:
+	// - "set" (default): sets ExpiresAt to now + TTL
+	// - "extend": sets ExpiresAt to max(currentExpiresAt, now + TTL)
+	Mode string `json:"mode,omitempty"`
+}
+
+type UpdateSandboxTTLResponse struct {
+	SessionID string    `json:"sessionId"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+func (r *UpdateSandboxTTLRequest) Validate() error {
+	const maxDurationSeconds = (1<<63 - 1) / int64(time.Second)
+	if r.TTL <= 0 {
+		return fmt.Errorf("ttl must be greater than zero")
+	}
+	if r.TTL > maxDurationSeconds {
+		return fmt.Errorf("ttl exceeds the maximum supported duration")
+	}
+	switch r.Mode {
+	case "", "set", "extend":
+	default:
+		return fmt.Errorf("invalid ttl mode %q", r.Mode)
+	}
+	return nil
+}
+
+func (r *UpdateSandboxTTLRequest) RequestedTTL() time.Duration {
+	return time.Duration(r.TTL) * time.Second
 }
 
 func (car *CreateSandboxRequest) Validate() error {

@@ -365,3 +365,63 @@ func TestValkeyStore_UpdateSessionLastActivity(t *testing.T) {
 	assert.Error(t, err)
 	assert.True(t, errors.Is(err, ErrNotFound))
 }
+
+func TestValkeyStore_UpdateSandboxExpiryAndListActive(t *testing.T) {
+	ctx := context.Background()
+	c, mr := newValkeyTestClient(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	initial := now.Add(10 * time.Minute)
+	sb1 := newTestSandbox("sb-1", "sess-1", initial)
+	sb1.OwnerID = "owner-a"
+	sb1.SandboxNamespace = "ns-1"
+	sb1.CreatedAt = now.Add(-2 * time.Minute)
+
+	sb2 := newTestSandbox("sb-2", "sess-2", initial)
+	sb2.OwnerID = "owner-a"
+	sb2.SandboxNamespace = "ns-1"
+	sb2.CreatedAt = now.Add(-1 * time.Minute)
+
+	assert.NoError(t, c.StoreSandbox(ctx, sb1))
+	assert.NoError(t, c.StoreSandbox(ctx, sb2))
+
+	// extendOnly ignores earlier deadline.
+	shorter := now.Add(3 * time.Minute)
+	got, err := c.UpdateSandboxExpiry(ctx, "sess-1", shorter, true)
+	assert.NoError(t, err)
+	assert.Equal(t, initial.Unix(), got.ExpiresAt.Unix())
+
+	// extendOnly applies later deadline.
+	longer := now.Add(25 * time.Minute)
+	got, err = c.UpdateSandboxExpiry(ctx, "sess-1", longer, true)
+	assert.NoError(t, err)
+	assert.Equal(t, longer.Unix(), got.ExpiresAt.Unix())
+	score, err := mr.ZScore(c.expiryIndexKey, "sess-1")
+	assert.NoError(t, err)
+	assert.Equal(t, longer.Unix(), int64(score))
+
+	// List active for owner-a sorted descending by CreatedAt.
+	active, err := c.ListActiveSandboxes(ctx, "owner-a", "ns-1")
+	assert.NoError(t, err)
+	assert.Len(t, active, 2)
+	assert.Equal(t, "sess-2", active[0].SessionID)
+	assert.Equal(t, "sess-1", active[1].SessionID)
+
+	// Delete removes from owner index as well.
+	assert.NoError(t, c.DeleteSandboxBySessionID(ctx, "sess-2"))
+	active, err = c.ListActiveSandboxes(ctx, "owner-a", "ns-1")
+	assert.NoError(t, err)
+	assert.Len(t, active, 1)
+	assert.Equal(t, "sess-1", active[0].SessionID)
+
+	_, err = c.UpdateSandboxExpiry(ctx, "missing", longer, false)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	expired := newTestSandbox("sb-expired", "sess-expired", now.Add(-1*time.Minute))
+	assert.NoError(t, c.StoreSandbox(ctx, expired))
+	_, err = c.UpdateSandboxExpiry(ctx, "sess-expired", longer, true)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	_, err = c.ListActiveSandboxes(ctx, "", "")
+	assert.Error(t, err)
+}

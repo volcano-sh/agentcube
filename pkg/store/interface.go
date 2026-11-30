@@ -32,8 +32,14 @@ type Store interface {
 	StoreSandbox(ctx context.Context, sandboxStore *types.SandboxInfo) error
 	// UpdateSandbox update sandbox of storage
 	UpdateSandbox(ctx context.Context, sandboxStore *types.SandboxInfo) error
+	// UpdateSandboxExpiry atomically verifies that the session has not expired
+	// and updates ExpiresAt and its expiry index. When extendOnly is true,
+	// ExpiresAt only moves forward.
+	UpdateSandboxExpiry(ctx context.Context, sessionID string, expiresAt time.Time, extendOnly bool) (*types.SandboxInfo, error)
 	// DeleteSandboxBySessionID delete sandbox by session ID
 	DeleteSandboxBySessionID(ctx context.Context, sessionID string) error
+	// ListActiveSandboxes returns non-expired sandboxes for ownerID, optionally filtered by namespace.
+	ListActiveSandboxes(ctx context.Context, ownerID string, namespace string) ([]*types.SandboxInfo, error)
 	// ListExpiredSandboxes returns up to limit sandboxes with ExpiresAt before the given time
 	ListExpiredSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error)
 	// ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at or before the given time.

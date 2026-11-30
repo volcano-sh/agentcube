@@ -106,28 +106,26 @@ func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs
 		return nil, nil
 	}
 
-	sessionIDKeys := make([]string, 0, len(sessionIDs))
+	commands := make(valkey.Commands, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
-		sessionIDKeys = append(sessionIDKeys, vs.sessionKey(sessionID))
-	}
-	// MGet should in same slot
-	stringSliceResults, err := vs.cli.Do(ctx, vs.cli.B().Mget().Key(sessionIDKeys...).Build()).AsStrSlice()
-	if err != nil {
-		return nil, fmt.Errorf("loadSandboxesBySessionIDs: Valkey MGet sandboxes failed: %w", err)
+		commands = append(commands, vs.cli.B().Get().Key(vs.sessionKey(sessionID)).Build())
 	}
 
-	if len(stringSliceResults) > len(sessionIDKeys) {
-		return nil, fmt.Errorf("unexpected MGet result size: %d, param size: %d", len(stringSliceResults), len(sessionIDKeys))
-	}
-
-	sandboxResults := make([]*types.SandboxInfo, 0, len(stringSliceResults))
-	for i, sandboxObjString := range stringSliceResults {
-		if len(sandboxObjString) == 0 {
-			// sandboxObjString is empty while sessionKey not exist, ignore
+	responses := vs.cli.DoMulti(ctx, commands...)
+	sandboxResults := make([]*types.SandboxInfo, 0, len(responses))
+	for i, resp := range responses {
+		b, err := resp.AsBytes()
+		if err != nil {
+			if valkey.IsValkeyNil(err) {
+				continue
+			}
+			return nil, fmt.Errorf("loadSandboxesBySessionIDs: Valkey GET failed for sessionID %s: %w", sessionIDs[i], err)
+		}
+		if len(b) == 0 {
 			continue
 		}
 		var sandboxRedis types.SandboxInfo
-		if err = json.Unmarshal([]byte(sandboxObjString), &sandboxRedis); err != nil {
+		if err = json.Unmarshal(b, &sandboxRedis); err != nil {
 			return nil, fmt.Errorf("unmarshal sandbox failed: %w, index: %v, sessionID: %v", err, i, sessionIDs[i])
 		}
 		sandboxResults = append(sandboxResults, &sandboxRedis)
@@ -187,10 +185,13 @@ func (vs *valkeyStore) StoreSandbox(ctx context.Context, sandboxStore *types.San
 		return fmt.Errorf("StoreSandbox: marshal sandbox: %w", err)
 	}
 
-	commands := make(valkey.Commands, 0, 5)
+	commands := make(valkey.Commands, 0, 4)
 	commands = append(commands, vs.cli.B().Setnx().Key(sessionKey).Value(string(b)).Build())
 	commands = append(commands, vs.cli.B().Zadd().Key(vs.expiryIndexKey).ScoreMember().
 		ScoreMember(float64(sandboxStore.ExpiresAt.Unix()), sandboxStore.SessionID).Build())
+	if sandboxStore.OwnerID != "" {
+		commands = append(commands, vs.cli.B().Sadd().Key(ownerSessionsKey(sandboxStore.OwnerID)).Member(sandboxStore.SessionID).Build())
+	}
 
 	for i, resp := range vs.cli.DoMulti(ctx, commands...) {
 		if err = resp.Error(); err != nil {
@@ -229,10 +230,23 @@ func (vs *valkeyStore) UpdateSandbox(ctx context.Context, sandboxStore *types.Sa
 func (vs *valkeyStore) DeleteSandboxBySessionID(ctx context.Context, sessionID string) error {
 	sessionKey := vs.sessionKey(sessionID)
 
+	var ownerID string
+	existing, err := vs.GetSandboxBySessionID(ctx, sessionID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("DeleteSandboxBySessionID: lookup session %s: %w", sessionID, err)
+		}
+	} else if existing != nil {
+		ownerID = existing.OwnerID
+	}
+
 	commands := make(valkey.Commands, 0, 4)
 	commands = append(commands, vs.cli.B().Del().Key(sessionKey).Build())
 	commands = append(commands, vs.cli.B().Zrem().Key(vs.expiryIndexKey).Member(sessionID).Build())
 	commands = append(commands, vs.cli.B().Zrem().Key(vs.idleExpiryIndexKey).Member(sessionID).Build())
+	if ownerID != "" {
+		commands = append(commands, vs.cli.B().Srem().Key(ownerSessionsKey(ownerID)).Member(sessionID).Build())
+	}
 
 	for i, resp := range vs.cli.DoMulti(ctx, commands...) {
 		if err := resp.Error(); err != nil {
@@ -240,6 +254,67 @@ func (vs *valkeyStore) DeleteSandboxBySessionID(ctx context.Context, sessionID s
 		}
 	}
 	return nil
+}
+
+var updateValkeySandboxExpiryScript = valkey.NewLuaScript(updateSandboxExpiryLua)
+
+// UpdateSandboxExpiry atomically verifies that the session has not expired
+// and updates ExpiresAt on the stored sandbox and its expiry index.
+func (vs *valkeyStore) UpdateSandboxExpiry(ctx context.Context, sessionID string, expiresAt time.Time, extendOnly bool) (*types.SandboxInfo, error) {
+	if sessionID == "" {
+		return nil, errors.New("UpdateSandboxExpiry: sessionID is empty")
+	}
+	if expiresAt.IsZero() {
+		return nil, errors.New("UpdateSandboxExpiry: expiresAt is zero")
+	}
+
+	extendFlag := "0"
+	if extendOnly {
+		extendFlag = "1"
+	}
+	nowUTC := time.Now().UTC()
+	expiresUTC := expiresAt.UTC()
+	updatedJSON, err := updateValkeySandboxExpiryScript.Exec(
+		ctx,
+		vs.cli,
+		[]string{vs.sessionKey(sessionID), vs.expiryIndexKey},
+		[]string{
+			sessionID,
+			strconv.FormatInt(nowUTC.Unix(), 10),
+			strconv.FormatInt(expiresUTC.Unix(), 10),
+			expiresUTC.Format(time.RFC3339Nano),
+			extendFlag,
+		},
+	).ToString()
+	if err != nil {
+		if valkey.IsValkeyNil(err) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("UpdateSandboxExpiry: script execution failed for sessionID %s: %w", sessionID, err)
+	}
+
+	var sandbox types.SandboxInfo
+	if err := json.Unmarshal([]byte(updatedJSON), &sandbox); err != nil {
+		return nil, fmt.Errorf("UpdateSandboxExpiry: unmarshal sandbox failed: %w", err)
+	}
+	return &sandbox, nil
+}
+
+// ListActiveSandboxes returns non-expired sandboxes for ownerID, optionally filtered by namespace.
+func (vs *valkeyStore) ListActiveSandboxes(ctx context.Context, ownerID string, namespace string) ([]*types.SandboxInfo, error) {
+	if ownerID == "" {
+		return nil, errors.New("ListActiveSandboxes: ownerID is empty")
+	}
+	ids, err := vs.cli.Do(ctx, vs.cli.B().Smembers().Key(ownerSessionsKey(ownerID)).Build()).AsStrSlice()
+	if err != nil {
+		return nil, fmt.Errorf("ListActiveSandboxes: SMembers failed: %w", err)
+	}
+
+	sandboxes, err := vs.loadSandboxesBySessionIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return filterAndSortActiveSandboxes(sandboxes, namespace, time.Now()), nil
 }
 
 // ListExpiredSandboxes returns up to limit sandboxes with ExpiresAt before the given time

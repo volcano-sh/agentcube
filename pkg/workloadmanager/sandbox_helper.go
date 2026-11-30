@@ -52,11 +52,11 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 	if createdAt.IsZero() {
 		createdAt = time.Now()
 	}
-	var expiresAt time.Time
-	if sandboxCR.Spec.ShutdownTime != nil {
+	expiresAt := time.Now().Add(DefaultSandboxTTL)
+	if !entry.ExpiresAt.IsZero() {
+		expiresAt = entry.ExpiresAt
+	} else if sandboxCR.Spec.ShutdownTime != nil {
 		expiresAt = sandboxCR.Spec.ShutdownTime.Time
-	} else {
-		expiresAt = time.Now().Add(DefaultSandboxTTL)
 	}
 	idleTimeout := entry.IdleTimeout
 	if idleTimeout == 0 {
@@ -64,12 +64,14 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 	}
 	return &types.SandboxInfo{
 		Kind:             entry.Kind,
+		WorkloadKind:     entry.WorkloadKind,
 		SessionID:        entry.SessionID,
 		OwnerID:          entry.OwnerID,
 		SandboxNamespace: sandboxCR.GetNamespace(),
 		Name:             sandboxCR.GetName(),
 		CreatedAt:        createdAt,
 		ExpiresAt:        expiresAt,
+		MaxExpiresAt:     entry.MaxExpiresAt,
 		Status:           "creating",
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}
@@ -77,8 +79,13 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 
 func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sandboxEntry) *types.SandboxInfo {
 	createdAt := sandbox.GetCreationTimestamp().Time
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
 	expiresAt := createdAt.Add(DefaultSandboxTTL)
-	if sandbox.Spec.ShutdownTime != nil {
+	if !entry.ExpiresAt.IsZero() {
+		expiresAt = entry.ExpiresAt
+	} else if sandbox.Spec.ShutdownTime != nil {
 		expiresAt = sandbox.Spec.ShutdownTime.Time
 	}
 	accesses := make([]types.SandboxEntryPoint, 0, len(entry.Ports))
@@ -95,6 +102,7 @@ func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sand
 	}
 	return &types.SandboxInfo{
 		Kind:             entry.Kind,
+		WorkloadKind:     entry.WorkloadKind,
 		SandboxID:        string(sandbox.GetUID()),
 		Name:             sandbox.GetName(),
 		SandboxNamespace: sandbox.GetNamespace(),
@@ -103,6 +111,7 @@ func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sand
 		OwnerID:          entry.OwnerID,
 		CreatedAt:        createdAt,
 		ExpiresAt:        expiresAt,
+		MaxExpiresAt:     entry.MaxExpiresAt,
 		Status:           getSandboxStatus(sandbox),
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}

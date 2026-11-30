@@ -104,6 +104,6 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 ## Implementation Plan
 
-- **Phase 1 (#521) — Lifecycle & Store Primitives**: `TTL`/`Metadata`/`DisableIdleTimeout`/`WorkloadKind`/`MaxExpiresAt`, Redis/Valkey `UpdateSandboxExpiry` and `ListActiveSandboxes`, `UpdateSessionLastActivity` idle-exempt skip, and WorkloadManager `PATCH /v1/code-interpreter/sessions/:sessionId/ttl`.
+- **Phase 1 — Lifecycle & Store Primitives**: `TTL`/`Metadata`/`DisableIdleTimeout`/`WorkloadKind`/`MaxExpiresAt`, Redis/Valkey `UpdateSandboxExpiry` and `ListActiveSandboxes`, `UpdateSessionLastActivity` idle-exempt skip, and WorkloadManager `PATCH /v1/code-interpreter/sessions/:sessionId/ttl`.
 - **Phase 2 — Router E2B Module**: `--enable-e2b` / `--e2b-domain` Host dispatch, native E2B-session rejection, Platform API + Router-side `envd /init`, API key Secret auth, read-only `CodeInterpreter` informer, `--enable-auth` Router delegation, data-plane proxy, and Helm RBAC/TLS docs.
 - **Phase 3 — Reference Image & E2E**: `envd` + `code-interpreter` Dockerfile/manifests with NetworkPolicy and official `e2b` / `e2b-code-interpreter` SDK Kind E2E tests.

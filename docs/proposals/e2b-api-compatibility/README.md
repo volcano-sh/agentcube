@@ -37,7 +37,7 @@ Many AI frameworks integrate with E2B's REST and ConnectRPC protocol. Running a 
 - Adding a new standalone gateway component or image.
 - Re-implementing `envd` or a Jupyter server inside PicoD.
 - Mapping `AgentRuntime` CRDs to E2B sandboxes.
-- Template build APIs (`POST /v3/templates`), `pause`/`resume`/`autoPause`, snapshots, or network policies (`allowInternetAccess: false`, `network`) — these return `501 Not Implemented`.
+- Template APIs (`/templates`, `POST /v3/templates`), `pause`/`resume`/`autoPause`, snapshots, or network policies (`allowInternetAccess: false`, `network`) — these return `501 Not Implemented`.
 
 ## Proposal
 
@@ -51,8 +51,8 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
          │     └── Pod :49983/init (rolls back via WM DELETE on failure)
          ├── Host: <port>-<sandboxID>.<E2B_DOMAIN>
          │     └── E2B Data Plane Proxy (bypasses OIDC, PicoD JWT & concurrency semaphore)
-         │           ├── :49983  envd (ConnectRPC, /files; blocks external /init)
-         │           ├── :49999  code-interpreter (requires X-Access-Token)
+         │           ├── :49983  envd (ConnectRPC, /files; blocks external /init, requires X-Access-Token)
+         │           ├── :49999  code-interpreter (Router verifies X-Access-Token)
          │           └── :<port> user services
          └── Other Hosts / Native Paths (/v1/namespaces/...)
                └── Existing Router Gin Engine (rejects E2B sessions)
@@ -63,7 +63,6 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 | Layer | Endpoints | Notes |
 | :--- | :--- | :--- |
 | **Sandboxes** | `POST /v2/sandboxes` (and `/sandboxes`), `GET /v2/sandboxes` (and `/sandboxes`), `GET /sandboxes/{id}`, `DELETE /sandboxes/{id}`, `POST /sandboxes/{id}/timeout`, `POST /v2/sandboxes/{id}/connect` (and `/sandboxes/{id}/connect`) | Scoped to `(ownerId, namespace)` from API key. Omitted `timeout` defaults to `300s`. `connect` only extends (`max(current, now + timeout)`); `/timeout` resets to `now + timeout`. Unsupported policies return `501`. |
-| **Templates** | `GET /templates`, `GET /templates/{id}` | Read-only view of opt-in `CodeInterpreter` CRDs in caller's namespace. Mutations return `501`. |
 | **Data Plane** | `<port>-<sandboxID>.<E2B_DOMAIN>/*` | Proxies HTTP and WebSocket/ConnectRPC streams to `49983`, `49999`, and user ports. |
 
 ## Design Details
@@ -84,8 +83,8 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 ### 3. In-Sandbox Runtime, Proxy Guards, and Templates
 
 - **Router-driven `envd /init`**: Once WorkloadManager returns `PodIP`, Router calls `POST http://<podIP>:49983/init` (with redirects disabled) to inject `envVars` and the per-sandbox access token; on failure it calls WorkloadManager `DELETE` to roll back.
-- **Pod NetworkPolicy**: E2B-enabled templates must pair with a Pod NetworkPolicy restricting ingress on `49983` and `49999` to `agentcube-router` only, preventing peer Pods from pre-initializing warm Pods or bypassing Router's `/init` block (`403`) and `49999` `X-Access-Token` check (`401`).
-- **Opt-in templates**: Only `CodeInterpreter` CRDs labeled `e2b.agentcube.io/enabled: "true"` are exposed, resolved by CRD name or `e2b.agentcube.io/aliases` (`409` on duplicate aliases).
+- **Pod NetworkPolicy & `49999` auth**: E2B-enabled templates must pair with a Pod NetworkPolicy restricting ingress on `49983` and `49999` to `agentcube-router` only, preventing peer Pods from pre-initializing warm Pods on `49983` or reaching `49999` directly. Because upstream `code-interpreter` (`49999`) has no built-in auth, Router verifies `X-Access-Token` on `49999` (matching the official `e2b-code-interpreter` SDK; direct callers to `49999` must also pass `X-Access-Token`), while `E2B-Traffic-Access-Token` is deferred until `allowPublicTraffic=false` is supported.
+- **Opt-in templates**: Only `CodeInterpreter` CRDs labeled `e2b.agentcube.io/enabled: "true"` can be used to create sandboxes (`POST /v2/sandboxes`), resolved by CRD name or `e2b.agentcube.io/aliases` (`409` on duplicate aliases).
 
 ## Risks and Mitigations
 

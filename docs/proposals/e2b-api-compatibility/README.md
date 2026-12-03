@@ -19,7 +19,7 @@ tracking-issue: "https://github.com/volcano-sh/agentcube/issues/257"
 This proposal adds E2B protocol compatibility to AgentCube so unmodified `e2b` and `e2b-code-interpreter` SDKs can run against Kubernetes-native sandboxes without introducing a new service or re-implementing `envd` in PicoD:
 
 1. **Built-in E2B module in `agentcube-router`**: Enabled by default (`--enable-e2b=true`) and fail-closed until configured. When `--e2b-domain` is set, `Host` dispatch routes `api.<E2B_DOMAIN>` to the E2B control plane and `<port>-<sandboxID>.<E2B_DOMAIN>` to a streaming data-plane proxy, leaving native AgentCube traffic unchanged.
-2. **Protocol-agnostic WorkloadManager and Store**: WorkloadManager and Redis/Valkey only add generic session lifecycle primitives (`TTL`, `Metadata`, `DisableIdleTimeout`, `WorkloadKind`, `MaxExpiresAt`, owner listing, and `PATCH .../ttl`). They have zero awareness of E2B or `envd`, and Router keeps zero Kubernetes write permissions.
+2. **Protocol-agnostic WorkloadManager and Store**: WorkloadManager and Redis/Valkey only add generic session lifecycle primitives (`TTL`, `Metadata`, `WorkloadKind`, `MaxExpiresAt`, owner listing, and `PATCH .../ttl`). They have zero awareness of E2B or `envd`, and Router keeps zero Kubernetes write permissions.
 3. **Reuse upstream `envd` and `code-interpreter`**: Opt-in `CodeInterpreter` templates (`authMode: none`) run Apache-2.0 `envd` (`49983`) and `code-interpreter` (`49999`), keeping PicoD focused on AgentCube's native workflow.
 
 ## Motivation
@@ -77,7 +77,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 - **Ownership & `WorkloadKind`**: API keys in `e2b-api-keys` (SHA-256 hex) map to `(ownerId, namespace)`, which Router forwards via signed `X-AgentCube-User-Identity`. WorkloadManager persists `WorkloadKind` and `MaxExpiresAt` on `SandboxInfo` and enforces owner, namespace, and kind checks on `PATCH /ttl` and `DELETE`.
 - **Direct Store reads**: Router reads `ListActiveSandboxes` (`owner:<ownerID>:sessions`) and `GetSandboxBySessionID` directly from Redis/Valkey.
-- **Cluster-safe TTL updates & idle opt-out**: `UpdateSandboxExpiry` updates the session record (`SetXX`) and expiry index (`ZAdd`) in both Redis and Valkey. Sessions with `DisableIdleTimeout: true` are skipped in `UpdateSessionLastActivity` and GC idle checks so they are governed strictly by `ExpiresAt`, while direct CodeInterpreter `ShutdownTime` is capped at `MaxSessionDuration`.
+- **Cluster-safe TTL updates & idle timeout**: `UpdateSandboxExpiry` updates the session record (`SetXX`) and expiry index (`ZAdd`) in both Redis and Valkey. AgentCube's existing idle timeout (`CodeInterpreter.Spec.SessionTimeout`) continues to work alongside `ExpiresAt` (refreshed on E2B data-plane traffic via `UpdateSessionLastActivity`), while direct CodeInterpreter `ShutdownTime` is capped at `MaxSessionDuration`.
 - **Session IDs**: Reuses AgentCube's 36-char UUID `SessionID` as `sandboxID` (`<port>-<uuid>` stays under the 63-char DNS label limit).
 
 ### 3. In-Sandbox Runtime, Proxy Guards, and Templates
@@ -92,7 +92,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 | :--- | :--- | :--- |
 | **Default-on E2B in unconfigured clusters** | Accidental exposure or startup failure | Fail closed when `--e2b-domain` or `e2b-api-keys` is absent; graceful RBAC fallback; `--enable-e2b=false` opt-out. |
 | **Direct Pod access to `49983` / `49999`** | Peer Pod hijacks warm Pod or bypasses token check | Restrict `49983` and `49999` ingress to Router via Pod NetworkPolicy; block `/init` and verify `E2B-Traffic-Access-Token` at proxy. |
-| **Cross-path leakage or idle-GC starvation** | Native path reaches E2B Pod or idle-exempt traffic blocks GC | Reject E2B sessions on native paths; require E2B session marker on proxy; skip `idleExpiryIndexKey` for `DisableIdleTimeout`. |
+| **Cross-path leakage** | Native path reaches E2B Pod | Reject E2B sessions on native paths; require E2B session marker on proxy. |
 | **Pod/Claim leak on `/init` failure** | Orphaned cluster resources | Router triggers WorkloadManager `DELETE` rollback whenever `/init` fails. |
 
 ## Alternatives
@@ -103,6 +103,6 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 ## Implementation Plan
 
-- **Phase 1 — Core Lifecycle & Store Primitives**: Add generic session TTL updates, owner-indexed active listing, idle-GC opt-out, and ownership/kind enforcement in Store and WorkloadManager.
+- **Phase 1 — Core Lifecycle & Store Primitives**: Add generic session TTL updates, owner-indexed active listing, and ownership/kind enforcement in Store and WorkloadManager.
 - **Phase 2 — Built-in Router E2B Support**: Add Host-based dispatch, E2B control-plane APIs with `envd /init`, API key Secret auth, streaming data-plane proxy, and Helm RBAC/TLS configuration in `agentcube-router`.
 - **Phase 3 — Reference Image & E2E**: Publish reference `envd` + `code-interpreter` template manifests (with Pod NetworkPolicy) and official `e2b` / `e2b-code-interpreter` SDK E2E tests.

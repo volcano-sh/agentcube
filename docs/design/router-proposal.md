@@ -141,6 +141,9 @@ The Router uses the Gin framework to provide HTTP services with the following en
 - Connection refused → `502 Bad Gateway` (SANDBOX_UNREACHABLE)
 - Timeout → `504 Gateway Timeout` (SANDBOX_TIMEOUT)
 - Server overload → `429 Too Many Requests` (SERVER_OVERLOADED)
+- New session rejected by Workload Manager with `429`, `503` or `504` → same status with Workload Manager's message
+- Workload Manager does not respond in time when creating a session → `504 Gateway Timeout`
+- Any other session creation failure → `500 Internal Server Error`
 
 ### 3.5 Concurrency Control
 
@@ -173,6 +176,7 @@ The Router uses the Gin framework to provide HTTP services with the following en
 | 404 Not Found | Missing or expired session ID | `{"error": "session <session-id> was not found", "code": "SESSION_NOT_FOUND"}` |
 | 404 Not Found | No entry points found for sandbox | `{"error": "no entry points found for sandbox", "code": "Service not found"}` |
 | 429 Too Many Requests | Server overloaded (concurrent request limit exceeded) | `{"error": "server overloaded, please try again later", "code": "SERVER_OVERLOADED"}` |
+| 429 Too Many Requests | Workload Manager rejected session creation | `{"error": "<message from Workload Manager>"}` |
 
 ### 4.3 Server Error Responses
 
@@ -181,4 +185,6 @@ The Router uses the Gin framework to provide HTTP services with the following en
 | 500 Internal Server Error | Invalid endpoint | `{"error": "internal server error", "code": "INTERNAL_ERROR"}` |
 | 502 Bad Gateway | Sandbox connection failed | `{"error": "sandbox unreachable", "code": "SANDBOX_UNREACHABLE"}` |
 | 503 Service Unavailable | SessionManager unavailable | `{"error": "session manager not available", "status": "not ready"}` |
+| 503 Service Unavailable | Workload Manager not ready to create a session | `{"error": "identity verifier not ready"}` |
 | 504 Gateway Timeout | Sandbox response timeout | `{"error": "sandbox timeout", "code": "SANDBOX_TIMEOUT"}` |
+| 504 Gateway Timeout | Session creation timed out | `{"error": "Timeout: sandbox creation timed out"}` |

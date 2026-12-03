@@ -34,6 +34,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/volcano-sh/agentcube/pkg/api"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 func init() {
@@ -188,6 +189,16 @@ func TestHandleInvoke_ErrorPaths(t *testing.T) {
 			name:         "internal error",
 			err:          api.NewInternalError(fmt.Errorf("unexpected")),
 			expectedCode: http.StatusInternalServerError,
+		},
+		{
+			name:         "workload manager rate limit",
+			err:          apierrors.NewTooManyRequests("sandbox creation rate limit exceeded", 0),
+			expectedCode: http.StatusTooManyRequests,
+		},
+		{
+			name:         "workload manager timeout",
+			err:          apierrors.NewTimeoutError("sandbox creation timed out", 0),
+			expectedCode: http.StatusGatewayTimeout,
 		},
 	}
 

@@ -25,6 +25,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -466,26 +467,161 @@ func TestGetSandboxBySession_CreateSandbox_WorkloadManagerUnavailable(t *testing
 }
 
 func TestGetSandboxBySession_CreateSandbox_NonOKStatus(t *testing.T) {
-	// Mock workload manager server that returns error
+	tests := []struct {
+		name        string
+		statusCode  int
+		body        string
+		wantCode    int32
+		wantMessage string
+	}{
+		{
+			name:       "internal server error",
+			statusCode: http.StatusInternalServerError,
+			body:       "internal server error",
+			wantCode:   http.StatusInternalServerError,
+		},
+		{
+			name:       "unauthorized stays internal",
+			statusCode: http.StatusUnauthorized,
+			body:       `{"message":"Invalid or expired token"}`,
+			wantCode:   http.StatusInternalServerError,
+		},
+		{
+			name:       "forbidden stays internal",
+			statusCode: http.StatusForbidden,
+			body:       `{"message":"forbidden"}`,
+			wantCode:   http.StatusInternalServerError,
+		},
+		{
+			name:       "bad request stays internal",
+			statusCode: http.StatusBadRequest,
+			body:       `{"message":"Invalid request body"}`,
+			wantCode:   http.StatusInternalServerError,
+		},
+		{
+			name:       "bad gateway stays internal",
+			statusCode: http.StatusBadGateway,
+			body:       "bad gateway",
+			wantCode:   http.StatusInternalServerError,
+		},
+		{
+			name:        "bad request with not found",
+			statusCode:  http.StatusBadRequest,
+			body:        `{"message":"agent runtime not found"}`,
+			wantCode:    http.StatusNotFound,
+			wantMessage: `agentruntimes.agentcube.volcano.sh "default/test" not found`,
+		},
+		{
+			name:        "not found",
+			statusCode:  http.StatusNotFound,
+			body:        `{"message":"agent runtime not found"}`,
+			wantCode:    http.StatusNotFound,
+			wantMessage: `agentruntimes.agentcube.volcano.sh "default/test" not found`,
+		},
+		{
+			name:        "too many requests keeps status and message",
+			statusCode:  http.StatusTooManyRequests,
+			body:        `{"message":"sandbox creation rate limit exceeded"}`,
+			wantCode:    http.StatusTooManyRequests,
+			wantMessage: "sandbox creation rate limit exceeded",
+		},
+		{
+			name:        "service unavailable keeps status and message",
+			statusCode:  http.StatusServiceUnavailable,
+			body:        `{"message":"identity verifier not ready"}`,
+			wantCode:    http.StatusServiceUnavailable,
+			wantMessage: "identity verifier not ready",
+		},
+		{
+			name:        "service unavailable without message",
+			statusCode:  http.StatusServiceUnavailable,
+			body:        "<html>Service Unavailable</html>",
+			wantCode:    http.StatusServiceUnavailable,
+			wantMessage: "workload manager unavailable",
+		},
+		{
+			name:        "gateway timeout keeps status and message",
+			statusCode:  http.StatusGatewayTimeout,
+			body:        `{"message":"sandbox creation timed out"}`,
+			wantCode:    http.StatusGatewayTimeout,
+			wantMessage: "Timeout: sandbox creation timed out",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.statusCode)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer mockServer.Close()
+
+			m := &manager{
+				storeClient:     &fakeStoreClient{},
+				workloadMgrAddr: mockServer.URL,
+				httpClient:      &http.Client{},
+			}
+
+			_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
+			if err == nil {
+				t.Fatalf("expected error for status %d", tt.statusCode)
+			}
+			var statusErr apierrors.APIStatus
+			if !errors.As(err, &statusErr) {
+				t.Fatalf("expected API status error, got %T: %v", err, err)
+			}
+			if got := statusErr.Status().Code; got != tt.wantCode {
+				t.Errorf("expected code %d, got %d (%v)", tt.wantCode, got, err)
+			}
+			if tt.wantMessage != "" && statusErr.Status().Message != tt.wantMessage {
+				t.Errorf("expected message %q, got %q", tt.wantMessage, statusErr.Status().Message)
+			}
+		})
+	}
+}
+
+func TestGetSandboxBySession_CreateSandbox_WorkloadManagerTimeout(t *testing.T) {
+	release := make(chan struct{})
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("internal server error"))
+		<-release
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer mockServer.Close()
+	defer close(release)
 
-	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
+		storeClient:     &fakeStoreClient{},
+		workloadMgrAddr: mockServer.URL,
+		httpClient:      &http.Client{Timeout: 50 * time.Millisecond},
+	}
+
+	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
+	if !apierrors.IsTimeout(err) {
+		t.Fatalf("expected timeout error, got %v", err)
+	}
+}
+
+func TestGetSandboxBySession_CreateSandbox_ContextCanceled(t *testing.T) {
+	release := make(chan struct{})
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockServer.Close()
+	defer close(release)
+
+	m := &manager{
+		storeClient:     &fakeStoreClient{},
 		workloadMgrAddr: mockServer.URL,
 		httpClient:      &http.Client{},
 	}
 
-	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
-	if err == nil {
-		t.Fatalf("expected error for non-OK status")
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	_, err := m.GetSandboxBySession(ctx, "", "default", "test", types.AgentRuntimeKind)
 	if !apierrors.IsInternalError(err) {
-		t.Errorf("expected internal error, got %v", err)
+		t.Fatalf("expected internal error, got %v", err)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/mtls"
 	"github.com/volcano-sh/agentcube/pkg/store"
 	"golang.org/x/net/http2"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/klog/v2"
 )
 
@@ -192,6 +194,11 @@ func (m *manager) createSandbox(ctx context.Context, namespace string, name stri
 	// Send the request
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			klog.Warningf("Calling workload manager to create %s %s/%s timed out: %v", kind, namespace, name, err)
+			return nil, apierrors.NewTimeoutError("workload manager did not respond in time", 0)
+		}
 		return nil, api.NewInternalError(fmt.Errorf("failed calling workload manager: %w", err))
 	}
 	defer resp.Body.Close()
@@ -204,14 +211,7 @@ func (m *manager) createSandbox(ctx context.Context, namespace string, name stri
 
 	// Check response status
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusNotFound {
-			return nil, api.NewSandboxTemplateNotFoundError(namespace, name, kind)
-		}
-		// Also check for BadRequest with "not found" message (for backward compatibility)
-		if resp.StatusCode == http.StatusBadRequest && strings.Contains(string(respBody), "not found") {
-			return nil, api.NewSandboxTemplateNotFoundError(namespace, name, kind)
-		}
-		return nil, api.NewInternalError(fmt.Errorf("workload manager returned status %d", resp.StatusCode))
+		return nil, workloadManagerCreateError(resp.StatusCode, respBody, namespace, name, kind)
 	}
 
 	// Parse response
@@ -237,6 +237,42 @@ func (m *manager) createSandbox(ctx context.Context, namespace string, name stri
 	}
 
 	return sandbox, nil
+}
+
+// workloadManagerCreateError maps a failed create response from the workload
+// manager to the error returned to the client. 429, 503 and 504 keep their
+// status and message so the client can retry later. Other statuses stay an
+// internal error; a 401 or 403 here is about the Router's own credentials,
+// not the client's.
+func workloadManagerCreateError(statusCode int, body []byte, namespace, name, kind string) error {
+	switch statusCode {
+	case http.StatusNotFound:
+		return api.NewSandboxTemplateNotFoundError(namespace, name, kind)
+	case http.StatusBadRequest:
+		// Also check for BadRequest with "not found" message (for backward compatibility)
+		if strings.Contains(string(body), "not found") {
+			return api.NewSandboxTemplateNotFoundError(namespace, name, kind)
+		}
+	case http.StatusTooManyRequests:
+		return apierrors.NewTooManyRequests(workloadManagerErrorMessage(body, "too many requests"), 0)
+	case http.StatusServiceUnavailable:
+		return apierrors.NewServiceUnavailable(workloadManagerErrorMessage(body, "workload manager unavailable"))
+	case http.StatusGatewayTimeout:
+		return apierrors.NewTimeoutError(workloadManagerErrorMessage(body, "sandbox creation timed out"), 0)
+	}
+	return api.NewInternalError(fmt.Errorf("workload manager returned status %d", statusCode))
+}
+
+// workloadManagerErrorMessage returns the message from a workload manager
+// error response, or fallback if the body has none.
+func workloadManagerErrorMessage(body []byte, fallback string) string {
+	var errResp struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &errResp); err != nil || errResp.Message == "" {
+		return fallback
+	}
+	return errResp.Message
 }
 
 // setIdentityHeader signs and attaches the caller's identity as a JWT.

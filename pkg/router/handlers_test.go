@@ -192,12 +192,12 @@ func TestHandleInvoke_ErrorPaths(t *testing.T) {
 		},
 		{
 			name:         "workload manager rate limit",
-			err:          apierrors.NewTooManyRequests("sandbox creation rate limit exceeded", 0),
+			err:          apierrors.NewTooManyRequests("too many requests", 0),
 			expectedCode: http.StatusTooManyRequests,
 		},
 		{
 			name:         "workload manager timeout",
-			err:          apierrors.NewTimeoutError("sandbox creation timed out", 0),
+			err:          apierrors.NewTimeoutError("session creation timed out", 0),
 			expectedCode: http.StatusGatewayTimeout,
 		},
 	}

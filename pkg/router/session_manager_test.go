@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -519,32 +520,32 @@ func TestGetSandboxBySession_CreateSandbox_NonOKStatus(t *testing.T) {
 			wantMessage: `agentruntimes.agentcube.volcano.sh "default/test" not found`,
 		},
 		{
-			name:        "too many requests keeps status and message",
+			name:        "too many requests keeps status",
 			statusCode:  http.StatusTooManyRequests,
 			body:        `{"message":"sandbox creation rate limit exceeded"}`,
 			wantCode:    http.StatusTooManyRequests,
-			wantMessage: "sandbox creation rate limit exceeded",
+			wantMessage: "too many requests",
 		},
 		{
-			name:        "service unavailable keeps status and message",
+			name:        "service unavailable keeps status",
 			statusCode:  http.StatusServiceUnavailable,
 			body:        `{"message":"identity verifier not ready"}`,
 			wantCode:    http.StatusServiceUnavailable,
-			wantMessage: "identity verifier not ready",
+			wantMessage: "service unavailable",
 		},
 		{
-			name:        "service unavailable without message",
+			name:        "service unavailable with non-JSON body",
 			statusCode:  http.StatusServiceUnavailable,
 			body:        "<html>Service Unavailable</html>",
 			wantCode:    http.StatusServiceUnavailable,
-			wantMessage: "workload manager unavailable",
+			wantMessage: "service unavailable",
 		},
 		{
-			name:        "gateway timeout keeps status and message",
+			name:        "gateway timeout keeps status",
 			statusCode:  http.StatusGatewayTimeout,
-			body:        `{"message":"sandbox creation timed out"}`,
+			body:        `{"message":"request timed out"}`,
 			wantCode:    http.StatusGatewayTimeout,
-			wantMessage: "Timeout: sandbox creation timed out",
+			wantMessage: "Timeout: session creation timed out",
 		},
 	}
 
@@ -576,6 +577,9 @@ func TestGetSandboxBySession_CreateSandbox_NonOKStatus(t *testing.T) {
 			if tt.wantMessage != "" && statusErr.Status().Message != tt.wantMessage {
 				t.Errorf("expected message %q, got %q", tt.wantMessage, statusErr.Status().Message)
 			}
+			if strings.Contains(statusErr.Status().Message, tt.body) {
+				t.Errorf("workload manager body %q leaked into message %q", tt.body, statusErr.Status().Message)
+			}
 		})
 	}
 }
@@ -598,6 +602,10 @@ func TestGetSandboxBySession_CreateSandbox_WorkloadManagerTimeout(t *testing.T) 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
 	if !apierrors.IsTimeout(err) {
 		t.Fatalf("expected timeout error, got %v", err)
+	}
+	var statusErr apierrors.APIStatus
+	if !errors.As(err, &statusErr) || statusErr.Status().Message != "Timeout: session creation timed out" {
+		t.Fatalf("expected generic timeout message, got %v", err)
 	}
 }
 

@@ -41,6 +41,10 @@ import (
 // #nosec G101 -- well-known Kubernetes service account token path, not a credential.
 var serviceAccountTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
+// sessionCreateTimeoutMessage is returned to the client when creating a
+// session times out, whether in the Router or in the workload manager.
+const sessionCreateTimeoutMessage = "session creation timed out"
+
 // SessionManager defines the session management behavior on top of Store and the workload manager.
 type SessionManager interface {
 	// GetSandboxBySession returns the sandbox associated with the given sessionID.
@@ -197,7 +201,7 @@ func (m *manager) createSandbox(ctx context.Context, namespace string, name stri
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			klog.Warningf("Calling workload manager to create %s %s/%s timed out: %v", kind, namespace, name, err)
-			return nil, apierrors.NewTimeoutError("workload manager did not respond in time", 0)
+			return nil, apierrors.NewTimeoutError(sessionCreateTimeoutMessage, 0)
 		}
 		return nil, api.NewInternalError(fmt.Errorf("failed calling workload manager: %w", err))
 	}
@@ -241,9 +245,9 @@ func (m *manager) createSandbox(ctx context.Context, namespace string, name stri
 
 // workloadManagerCreateError maps a failed create response from the workload
 // manager to the error returned to the client. 429, 503 and 504 keep their
-// status and message so the client can retry later. Other statuses stay an
-// internal error; a 401 or 403 here is about the Router's own credentials,
-// not the client's.
+// status so the client can retry later, with a generic message; the workload
+// manager's message is only logged. Other statuses stay an internal error; a
+// 401 or 403 here is about the Router's own credentials, not the client's.
 func workloadManagerCreateError(statusCode int, body []byte, namespace, name, kind string) error {
 	switch statusCode {
 	case http.StatusNotFound:
@@ -253,26 +257,18 @@ func workloadManagerCreateError(statusCode int, body []byte, namespace, name, ki
 		if strings.Contains(string(body), "not found") {
 			return api.NewSandboxTemplateNotFoundError(namespace, name, kind)
 		}
+	}
+
+	klog.Warningf("Workload manager returned status %d creating %s %s/%s: %s", statusCode, kind, namespace, name, body)
+	switch statusCode {
 	case http.StatusTooManyRequests:
-		return apierrors.NewTooManyRequests(workloadManagerErrorMessage(body, "too many requests"), 0)
+		return apierrors.NewTooManyRequests("too many requests", 0)
 	case http.StatusServiceUnavailable:
-		return apierrors.NewServiceUnavailable(workloadManagerErrorMessage(body, "workload manager unavailable"))
+		return apierrors.NewServiceUnavailable("service unavailable")
 	case http.StatusGatewayTimeout:
-		return apierrors.NewTimeoutError(workloadManagerErrorMessage(body, "sandbox creation timed out"), 0)
+		return apierrors.NewTimeoutError(sessionCreateTimeoutMessage, 0)
 	}
 	return api.NewInternalError(fmt.Errorf("workload manager returned status %d", statusCode))
-}
-
-// workloadManagerErrorMessage returns the message from a workload manager
-// error response, or fallback if the body has none.
-func workloadManagerErrorMessage(body []byte, fallback string) string {
-	var errResp struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &errResp); err != nil || errResp.Message == "" {
-		return fallback
-	}
-	return errResp.Message
 }
 
 // setIdentityHeader signs and attaches the caller's identity as a JWT.

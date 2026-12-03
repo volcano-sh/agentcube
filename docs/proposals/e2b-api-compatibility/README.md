@@ -37,7 +37,7 @@ Many AI frameworks integrate with E2B's REST and ConnectRPC protocol. Running a 
 - Adding a new standalone gateway component or image.
 - Re-implementing `envd` or a Jupyter server inside PicoD.
 - Mapping `AgentRuntime` CRDs to E2B sandboxes.
-- Template APIs (`/templates`, `POST /v3/templates`), `pause`/`resume`/`autoPause`, snapshots, or network policies (`allowInternetAccess: false`, `network`) — these return `501 Not Implemented`.
+- Template APIs (`/templates`, `POST /v3/templates`), `pause`/`resume`/`autoPause`, snapshots, or egress network policies (`allowInternetAccess: false`, `allowOut`/`denyOut`) — these return `501 Not Implemented`.
 
 ## Proposal
 
@@ -52,8 +52,8 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
          ├── Host: <port>-<sandboxID>.<E2B_DOMAIN>
          │     └── E2B Data Plane Proxy (bypasses OIDC, PicoD JWT & concurrency semaphore)
          │           ├── :49983  envd (ConnectRPC, /files; blocks external /init, requires X-Access-Token)
-         │           ├── :49999  code-interpreter (Router verifies X-Access-Token)
-         │           └── :<port> user services
+         │           ├── :49999  code-interpreter (Router verifies E2B-Traffic-Access-Token when public traffic is disabled)
+         │           └── :<port> user services (Router verifies E2B-Traffic-Access-Token when public traffic is disabled)
          └── Other Hosts / Native Paths (/v1/namespaces/...)
                └── Existing Router Gin Engine (rejects E2B sessions)
 ```
@@ -83,7 +83,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 ### 3. In-Sandbox Runtime, Proxy Guards, and Templates
 
 - **Router-driven `envd /init`**: Once WorkloadManager returns `PodIP`, Router calls `POST http://<podIP>:49983/init` (with redirects disabled) to inject `envVars` and the per-sandbox access token; on failure it calls WorkloadManager `DELETE` to roll back.
-- **Pod NetworkPolicy & `49999` auth**: E2B-enabled templates must pair with a Pod NetworkPolicy restricting ingress on `49983` and `49999` to `agentcube-router` only, preventing peer Pods from pre-initializing warm Pods on `49983` or reaching `49999` directly. Because upstream `code-interpreter` (`49999`) has no built-in auth, Router verifies `X-Access-Token` on `49999` (matching the official `e2b-code-interpreter` SDK; direct callers to `49999` must also pass `X-Access-Token`), while `E2B-Traffic-Access-Token` is deferred until `allowPublicTraffic=false` is supported.
+- **Pod NetworkPolicy & inbound traffic auth**: E2B-enabled templates must pair with a Pod NetworkPolicy restricting ingress on `49983` and `49999` to `agentcube-router` only, preventing peer Pods from pre-initializing warm Pods on `49983` or reaching `49999` directly. Because upstream `code-interpreter` (`49999`) has no built-in auth, Router enforces `E2B-Traffic-Access-Token` (issued via `trafficAccessToken` on `POST /v2/sandboxes` when public traffic is disabled) for `49999` and other non-`49983` ports across both Python and JS SDKs, while `envd` (`49983`) continues to verify `X-Access-Token`.
 - **Opt-in templates**: Only `CodeInterpreter` CRDs labeled `e2b.agentcube.io/enabled: "true"` can be used to create sandboxes (`POST /v2/sandboxes`), resolved by CRD name or `e2b.agentcube.io/aliases` (`409` on duplicate aliases).
 
 ## Risks and Mitigations
@@ -91,7 +91,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
 | **Default-on E2B in unconfigured clusters** | Accidental exposure or startup failure | Fail closed when `--e2b-domain` or `e2b-api-keys` is absent; graceful RBAC fallback; `--enable-e2b=false` opt-out. |
-| **Direct Pod access to `49983` / `49999`** | Peer Pod hijacks warm Pod or bypasses token check | Restrict `49983` and `49999` ingress to Router via Pod NetworkPolicy; block `/init` and check `X-Access-Token` at proxy. |
+| **Direct Pod access to `49983` / `49999`** | Peer Pod hijacks warm Pod or bypasses token check | Restrict `49983` and `49999` ingress to Router via Pod NetworkPolicy; block `/init` and verify `E2B-Traffic-Access-Token` at proxy. |
 | **Cross-path leakage or idle-GC starvation** | Native path reaches E2B Pod or idle-exempt traffic blocks GC | Reject E2B sessions on native paths; require E2B session marker on proxy; skip `idleExpiryIndexKey` for `DisableIdleTimeout`. |
 | **Pod/Claim leak on `/init` failure** | Orphaned cluster resources | Router triggers WorkloadManager `DELETE` rollback whenever `/init` fails. |
 

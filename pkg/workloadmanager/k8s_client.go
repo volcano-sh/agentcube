@@ -76,11 +76,15 @@ type K8sClient struct {
 }
 
 type sandboxEntry struct {
-	Kind        string
-	SessionID   string
-	OwnerID     string
-	Ports       []runtimev1alpha1.TargetPort
-	IdleTimeout time.Duration
+	Kind               string
+	WorkloadKind       string
+	SessionID          string
+	OwnerID            string
+	MaxSessionDuration time.Duration
+	ExpiresAt          time.Time
+	MaxExpiresAt       time.Time
+	Ports              []runtimev1alpha1.TargetPort
+	IdleTimeout        time.Duration
 }
 
 // NewK8sClient creates a new Kubernetes client

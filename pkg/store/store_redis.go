@@ -147,6 +147,12 @@ func (rs *redisStore) StoreSandbox(ctx context.Context, sandboxRedis *types.Sand
 	if sandboxRedis == nil {
 		return errors.New("StoreSandbox: sandbox is nil")
 	}
+	if sandboxRedis.ExpiresAt.IsZero() {
+		return fmt.Errorf("StoreSandbox: sandbox expired at is zero")
+	}
+	if sandboxRedis.CreatedAt.IsZero() {
+		return errors.New("StoreSandbox: sandbox created at is zero")
+	}
 
 	sessionKey := rs.sessionKey(sandboxRedis.SessionID)
 
@@ -155,19 +161,15 @@ func (rs *redisStore) StoreSandbox(ctx context.Context, sandboxRedis *types.Sand
 		return fmt.Errorf("StoreSandbox: marshal sandbox failed: %w", err)
 	}
 
-	if sandboxRedis.ExpiresAt.IsZero() {
-		return fmt.Errorf("StoreSandbox: sandbox expired at is zero")
-	}
-	if sandboxRedis.CreatedAt.IsZero() {
-		return errors.New("StoreSandbox: sandbox created at is zero")
-	}
-
 	pipe := rs.cli.Pipeline()
 	pipe.SetNX(ctx, sessionKey, b, 0)
 	pipe.ZAdd(ctx, rs.expiryIndexKey, redisv9.Z{
 		Score:  float64(sandboxRedis.ExpiresAt.Unix()),
 		Member: sandboxRedis.SessionID,
 	})
+	if sandboxRedis.OwnerID != "" {
+		pipe.SAdd(ctx, ownerSessionsKey(sandboxRedis.OwnerID), sandboxRedis.SessionID)
+	}
 
 	cmder, err := pipe.Exec(ctx)
 	if err != nil {
@@ -215,15 +217,87 @@ func (rs *redisStore) UpdateSandbox(ctx context.Context, sandboxRedis *types.San
 func (rs *redisStore) DeleteSandboxBySessionID(ctx context.Context, sessionID string) error {
 	sessionKey := rs.sessionKey(sessionID)
 
+	var ownerID string
+	existing, err := rs.GetSandboxBySessionID(ctx, sessionID)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("DeleteSandboxBySessionID: lookup session %s: %w", sessionID, err)
+		}
+	} else if existing != nil {
+		ownerID = existing.OwnerID
+	}
+
 	pipe := rs.cli.Pipeline()
 	pipe.Del(ctx, sessionKey)
 	pipe.ZRem(ctx, rs.expiryIndexKey, sessionID)
 	pipe.ZRem(ctx, rs.idleExpiryIndexKey, sessionID)
+	if ownerID != "" {
+		pipe.SRem(ctx, ownerSessionsKey(ownerID), sessionID)
+	}
 
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("DeleteSandboxBySessionID: pipeline EXEC: %w", err)
 	}
 	return nil
+}
+
+var updateSandboxExpiryScript = redisv9.NewScript(updateSandboxExpiryLua)
+
+// UpdateSandboxExpiry atomically verifies that the session has not expired
+// and updates ExpiresAt on the stored sandbox and its expiry index.
+func (rs *redisStore) UpdateSandboxExpiry(ctx context.Context, sessionID string, expiresAt time.Time, extendOnly bool) (*types.SandboxInfo, error) {
+	if sessionID == "" {
+		return nil, errors.New("UpdateSandboxExpiry: sessionID is empty")
+	}
+	if expiresAt.IsZero() {
+		return nil, errors.New("UpdateSandboxExpiry: expiresAt is zero")
+	}
+
+	extendFlag := "0"
+	if extendOnly {
+		extendFlag = "1"
+	}
+	nowUTC := time.Now().UTC()
+	expiresUTC := expiresAt.UTC()
+	updatedJSON, err := updateSandboxExpiryScript.Run(
+		ctx,
+		rs.cli,
+		[]string{rs.sessionKey(sessionID), rs.expiryIndexKey},
+		sessionID,
+		nowUTC.Unix(),
+		expiresUTC.Unix(),
+		expiresUTC.Format(time.RFC3339Nano),
+		extendFlag,
+	).Text()
+	if err != nil {
+		if errors.Is(err, redisv9.Nil) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("UpdateSandboxExpiry: script execution failed for sessionID %s: %w", sessionID, err)
+	}
+
+	var sandbox types.SandboxInfo
+	if err := json.Unmarshal([]byte(updatedJSON), &sandbox); err != nil {
+		return nil, fmt.Errorf("UpdateSandboxExpiry: unmarshal sandbox failed: %w", err)
+	}
+	return &sandbox, nil
+}
+
+// ListActiveSandboxes returns non-expired sandboxes for ownerID, optionally filtered by namespace.
+func (rs *redisStore) ListActiveSandboxes(ctx context.Context, ownerID string, namespace string) ([]*types.SandboxInfo, error) {
+	if ownerID == "" {
+		return nil, errors.New("ListActiveSandboxes: ownerID is empty")
+	}
+	ids, err := rs.cli.SMembers(ctx, ownerSessionsKey(ownerID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("ListActiveSandboxes: SMembers failed: %w", err)
+	}
+
+	sandboxes, err := rs.loadSandboxesBySessionIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return filterAndSortActiveSandboxes(sandboxes, namespace, time.Now()), nil
 }
 
 // ListExpiredSandboxes returns up to limit sandboxes whose ExpiresAt is before.

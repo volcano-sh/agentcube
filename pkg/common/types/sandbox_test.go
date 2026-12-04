@@ -232,3 +232,15 @@ func TestCreateSandboxRequest_RequestedTTL(t *testing.T) {
 	assert.Zero(t, (&CreateSandboxRequest{}).RequestedTTL())
 	assert.Equal(t, 90*time.Second, (&CreateSandboxRequest{TTL: ptr.To[int64](90)}).RequestedTTL())
 }
+
+func TestUpdateSandboxTTLRequest_Validate(t *testing.T) {
+	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120}).Validate())
+	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "set"}).Validate())
+	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "extend"}).Validate())
+	assert.Equal(t, 120*time.Second, (&UpdateSandboxTTLRequest{TTL: 120}).RequestedTTL())
+
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 0}).Validate())
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: -5}).Validate())
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 1 << 62}).Validate())
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "invalid"}).Validate())
+}

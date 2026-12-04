@@ -416,27 +416,15 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 		return nil, err
 	}
 
-	// agent-sandbox creates a Pod with the same name as the Sandbox if no warm pool is used.
-	// If a warm pool is used, the adopted Pod name is stored in
-	// sandboxv1beta1.SandboxPodNameAnnotation.
-	sandboxNameForPod := createdSandbox.Name
-	sandboxPodName := createdSandbox.Name
-	if podName, exists := createdSandbox.Annotations[sandboxv1beta1.SandboxPodNameAnnotation]; exists { //nolint:staticcheck // Preserve support for legacy Pod-name annotations.
-		sandboxPodName = podName
+	if len(createdSandbox.Status.PodIPs) == 0 {
+		return nil, api.NewInternalError(fmt.Errorf("sandbox %s/%s has no pod IP", createdSandbox.Namespace, createdSandbox.Name))
 	}
-
-	podIP, err := s.k8sClient.GetSandboxPodIP(ctx, createdSandbox.Namespace, sandboxNameForPod, sandboxPodName)
-	if err != nil {
-		if isContextError(err) {
-			return nil, err
-		}
-		return nil, api.NewInternalError(fmt.Errorf("failed to get sandbox %s/%s pod IP: %w", createdSandbox.Namespace, sandboxNameForPod, err))
-	}
+	podIP := createdSandbox.Status.PodIPs[0]
 	if err := s.waitForSandboxEntryPointsReady(ctx, podIP, sandboxEntry); err != nil {
 		if isContextError(err) {
 			return nil, err
 		}
-		return nil, api.NewInternalError(fmt.Errorf("failed to verify sandbox %s/%s entrypoints: %w", createdSandbox.Namespace, sandboxNameForPod, err))
+		return nil, api.NewInternalError(fmt.Errorf("failed to verify sandbox %s/%s entrypoints: %w", createdSandbox.Namespace, createdSandbox.Name, err))
 	}
 
 	storeCacheInfo := buildSandboxInfo(createdSandbox, podIP, sandboxEntry)

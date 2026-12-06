@@ -113,10 +113,12 @@ func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs
 
 	responses := vs.cli.DoMulti(ctx, commands...)
 	sandboxResults := make([]*types.SandboxInfo, 0, len(responses))
+	var orphanedIDs []string
 	for i, resp := range responses {
 		b, err := resp.AsBytes()
 		if err != nil {
 			if valkey.IsValkeyNil(err) {
+				orphanedIDs = append(orphanedIDs, sessionIDs[i])
 				continue
 			}
 			return nil, fmt.Errorf("loadSandboxesBySessionIDs: Valkey GET failed for sessionID %s: %w", sessionIDs[i], err)
@@ -131,7 +133,32 @@ func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs
 		sandboxResults = append(sandboxResults, &sandboxRedis)
 	}
 
+	vs.removeOrphanedIndexEntries(ctx, orphanedIDs)
 	return sandboxResults, nil
+}
+
+// In cluster mode, all keys accessed by this Lua script must hash to the same slot.
+var removeOrphanedIndexEntriesValkeyScript = valkey.NewLuaScript(removeOrphanedIndexEntriesLua)
+
+func (vs *valkeyStore) removeOrphanedIndexEntries(ctx context.Context, sessionIDs []string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+
+	keys := make([]string, 0, len(sessionIDs)+2)
+	keys = append(keys, vs.expiryIndexKey, vs.idleExpiryIndexKey)
+	for _, sessionID := range sessionIDs {
+		keys = append(keys, vs.sessionKey(sessionID))
+	}
+
+	removed, err := removeOrphanedIndexEntriesValkeyScript.Exec(ctx, vs.cli, keys, sessionIDs).AsInt64()
+	if err != nil {
+		klog.Warningf("failed to remove %d orphaned session index entries: %v", len(sessionIDs), err)
+		return
+	}
+	if removed > 0 {
+		klog.Infof("removed %d orphaned session index entries", removed)
+	}
 }
 
 // Ping check valkey store available or not

@@ -101,9 +101,9 @@ func (vs *valkeyStore) sessionKey(sessionID string) string {
 }
 
 // loadSandboxesBySessionIDs loads sandbox objects for the given session IDs.
-func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, error) {
+func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, []string, error) {
 	if len(sessionIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	commands := make(valkey.Commands, 0, len(sessionIDs))
@@ -121,44 +121,46 @@ func (vs *valkeyStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs
 				orphanedIDs = append(orphanedIDs, sessionIDs[i])
 				continue
 			}
-			return nil, fmt.Errorf("loadSandboxesBySessionIDs: Valkey GET failed for sessionID %s: %w", sessionIDs[i], err)
+			return nil, nil, fmt.Errorf("loadSandboxesBySessionIDs: Valkey GET failed for sessionID %s: %w", sessionIDs[i], err)
 		}
 		if len(b) == 0 {
 			continue
 		}
 		var sandboxRedis types.SandboxInfo
 		if err = json.Unmarshal(b, &sandboxRedis); err != nil {
-			return nil, fmt.Errorf("unmarshal sandbox failed: %w, index: %v, sessionID: %v", err, i, sessionIDs[i])
+			return nil, nil, fmt.Errorf("unmarshal sandbox failed: %w, index: %v, sessionID: %v", err, i, sessionIDs[i])
 		}
 		sandboxResults = append(sandboxResults, &sandboxRedis)
 	}
 
-	vs.removeOrphanedIndexEntries(ctx, orphanedIDs)
-	return sandboxResults, nil
+	return sandboxResults, orphanedIDs, nil
 }
 
-// In cluster mode, all keys accessed by this Lua script must hash to the same slot.
-var removeOrphanedIndexEntriesValkeyScript = valkey.NewLuaScript(removeOrphanedIndexEntriesLua)
+func (vs *valkeyStore) loadGCCandidates(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, error) {
+	sandboxes, orphanedIDs, err := vs.loadSandboxesBySessionIDs(ctx, sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	vs.removeOrphanedIndexEntries(ctx, orphanedIDs)
+	return sandboxes, nil
+}
 
 func (vs *valkeyStore) removeOrphanedIndexEntries(ctx context.Context, sessionIDs []string) {
 	if len(sessionIDs) == 0 {
 		return
 	}
 
-	keys := make([]string, 0, len(sessionIDs)+2)
-	keys = append(keys, vs.expiryIndexKey, vs.idleExpiryIndexKey)
-	for _, sessionID := range sessionIDs {
-		keys = append(keys, vs.sessionKey(sessionID))
+	commands := valkey.Commands{
+		vs.cli.B().Zrem().Key(vs.expiryIndexKey).Member(sessionIDs...).Build(),
+		vs.cli.B().Zrem().Key(vs.idleExpiryIndexKey).Member(sessionIDs...).Build(),
 	}
-
-	removed, err := removeOrphanedIndexEntriesValkeyScript.Exec(ctx, vs.cli, keys, sessionIDs).AsInt64()
-	if err != nil {
-		klog.Warningf("failed to remove %d orphaned session index entries: %v", len(sessionIDs), err)
-		return
+	for _, resp := range vs.cli.DoMulti(ctx, commands...) {
+		if err := resp.Error(); err != nil {
+			klog.Warningf("failed to remove %d orphaned session index entries: %v", len(sessionIDs), err)
+			return
+		}
 	}
-	if removed > 0 {
-		klog.Infof("removed %d orphaned session index entries", removed)
-	}
+	klog.Infof("removed %d orphaned session index entries", len(sessionIDs))
 }
 
 // Ping check valkey store available or not
@@ -337,7 +339,7 @@ func (vs *valkeyStore) ListActiveSandboxes(ctx context.Context, ownerID string, 
 		return nil, fmt.Errorf("ListActiveSandboxes: SMembers failed: %w", err)
 	}
 
-	sandboxes, err := vs.loadSandboxesBySessionIDs(ctx, ids)
+	sandboxes, _, err := vs.loadSandboxesBySessionIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +359,7 @@ func (vs *valkeyStore) ListExpiredSandboxes(ctx context.Context, before time.Tim
 		return nil, fmt.Errorf("ListExpiredSandboxes: ZRangeByScore failed: %w", err)
 	}
 
-	return vs.loadSandboxesBySessionIDs(ctx, ids)
+	return vs.loadGCCandidates(ctx, ids)
 }
 
 // ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at
@@ -377,7 +379,7 @@ func (vs *valkeyStore) ListInactiveSandboxes(ctx context.Context, before time.Ti
 		return nil, fmt.Errorf("ListInactiveSandboxes: ZRangeByScore failed: %w", err)
 	}
 
-	return vs.loadSandboxesBySessionIDs(ctx, ids)
+	return vs.loadGCCandidates(ctx, ids)
 }
 
 // Close releases all resources held by the valkey store.

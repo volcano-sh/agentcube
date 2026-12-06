@@ -78,9 +78,9 @@ func (rs *redisStore) sessionKey(sessionID string) string {
 }
 
 // loadSandboxesBySessionIDs loads sandbox objects for the given session IDs.
-func (rs *redisStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, error) {
+func (rs *redisStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, []string, error) {
 	if len(sessionIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	sandboxCommands := make([]*redisv9.StringCmd, len(sessionIDs))
@@ -91,7 +91,7 @@ func (rs *redisStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs 
 	}
 	_, pipeErr := pipe.Exec(ctx)
 	if pipeErr != nil && !errors.Is(pipeErr, redisv9.Nil) {
-		return nil, fmt.Errorf("redis pipeline exec failed: %w", pipeErr)
+		return nil, nil, fmt.Errorf("redis pipeline exec failed: %w", pipeErr)
 	}
 
 	result := make([]*types.SandboxInfo, 0, len(sessionIDs))
@@ -103,55 +103,45 @@ func (rs *redisStore) loadSandboxesBySessionIDs(ctx context.Context, sessionIDs 
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("loadSandboxesBySessionIDs: get sandbox JSON for session %s: %w", sessionIDs[i], err)
+			return nil, nil, fmt.Errorf("loadSandboxesBySessionIDs: get sandbox JSON for session %s: %w", sessionIDs[i], err)
 		}
 		var sandboxRedis types.SandboxInfo
 		if err := json.Unmarshal(data, &sandboxRedis); err != nil {
-			return nil, fmt.Errorf("loadSandboxesBySessionIDs: unmarshal sandbox for session %s: %w", sessionIDs[i], err)
+			return nil, nil, fmt.Errorf("loadSandboxesBySessionIDs: unmarshal sandbox for session %s: %w", sessionIDs[i], err)
 		}
 		result = append(result, &sandboxRedis)
 	}
 
-	rs.removeOrphanedIndexEntries(ctx, orphanedIDs)
-	return result, nil
+	return result, orphanedIDs, nil
 }
 
-const removeOrphanedIndexEntriesLua = `
-local removed = 0
-for i = 1, #ARGV do
-	if redis.call("EXISTS", KEYS[i + 2]) == 0 then
-		local n = redis.call("ZREM", KEYS[1], ARGV[i]) + redis.call("ZREM", KEYS[2], ARGV[i])
-		if n > 0 then
-			removed = removed + 1
-		end
-	end
-end
-return removed
-`
-
-var removeOrphanedIndexEntriesScript = redisv9.NewScript(removeOrphanedIndexEntriesLua)
+func (rs *redisStore) loadGCCandidates(ctx context.Context, sessionIDs []string) ([]*types.SandboxInfo, error) {
+	sandboxes, orphanedIDs, err := rs.loadSandboxesBySessionIDs(ctx, sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	rs.removeOrphanedIndexEntries(ctx, orphanedIDs)
+	return sandboxes, nil
+}
 
 func (rs *redisStore) removeOrphanedIndexEntries(ctx context.Context, sessionIDs []string) {
 	if len(sessionIDs) == 0 {
 		return
 	}
 
-	keys := make([]string, 0, len(sessionIDs)+2)
-	keys = append(keys, rs.expiryIndexKey, rs.idleExpiryIndexKey)
-	args := make([]interface{}, 0, len(sessionIDs))
+	members := make([]interface{}, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
-		keys = append(keys, rs.sessionKey(sessionID))
-		args = append(args, sessionID)
+		members = append(members, sessionID)
 	}
 
-	removed, err := removeOrphanedIndexEntriesScript.Run(ctx, rs.cli, keys, args...).Int64()
-	if err != nil {
+	pipe := rs.cli.Pipeline()
+	pipe.ZRem(ctx, rs.expiryIndexKey, members...)
+	pipe.ZRem(ctx, rs.idleExpiryIndexKey, members...)
+	if _, err := pipe.Exec(ctx); err != nil {
 		klog.Warningf("failed to remove %d orphaned session index entries: %v", len(sessionIDs), err)
 		return
 	}
-	if removed > 0 {
-		klog.Infof("removed %d orphaned session index entries", removed)
-	}
+	klog.Infof("removed %d orphaned session index entries", len(sessionIDs))
 }
 
 func (rs *redisStore) Ping(ctx context.Context) error {
@@ -335,7 +325,7 @@ func (rs *redisStore) ListActiveSandboxes(ctx context.Context, ownerID string, n
 		return nil, fmt.Errorf("ListActiveSandboxes: SMembers failed: %w", err)
 	}
 
-	sandboxes, err := rs.loadSandboxesBySessionIDs(ctx, ids)
+	sandboxes, _, err := rs.loadSandboxesBySessionIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +350,7 @@ func (rs *redisStore) ListExpiredSandboxes(ctx context.Context, before time.Time
 		return nil, fmt.Errorf("ListExpiredSandboxes: ZRangeByScore failed: %w", err)
 	}
 
-	return rs.loadSandboxesBySessionIDs(ctx, ids)
+	return rs.loadGCCandidates(ctx, ids)
 }
 
 // ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at
@@ -381,7 +371,7 @@ func (rs *redisStore) ListInactiveSandboxes(ctx context.Context, before time.Tim
 		return nil, fmt.Errorf("ListInactiveSandboxes: ZRangeByScore failed: %w", err)
 	}
 
-	return rs.loadSandboxesBySessionIDs(ctx, ids)
+	return rs.loadGCCandidates(ctx, ids)
 }
 
 // Close releases all resources held by the redis store.

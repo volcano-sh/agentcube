@@ -98,6 +98,12 @@ class StatusRuntime:
                 "error": str(e)
             }
 
+    @staticmethod
+    def _published_namespace(metadata, default: str) -> str:
+        """Return the namespace recorded at publish time, or ``default`` if none was recorded."""
+        k8s_deployment = metadata.k8s_deployment or {}
+        return k8s_deployment.get("namespace") or default
+
     def _get_k8s_status(self, metadata) -> Dict[str, Any]:
         """Get status from K8s cluster (standard Deployment/Service)."""
         if self.verbose:
@@ -109,7 +115,8 @@ class StatusRuntime:
             )
 
         try:
-            k8s_status = self.k8s_provider.get_agent_status(metadata.agent_name)
+            namespace = self._published_namespace(metadata, self.k8s_provider.namespace)
+            k8s_status = self.k8s_provider.get_agent_status(metadata.agent_name, namespace=namespace)
 
             # Merge with metadata information
             result = {
@@ -147,7 +154,7 @@ class StatusRuntime:
 
         try:
             cr_name = metadata.agent_id
-            cr_namespace = self.agentcube_provider.namespace # Use the provider's namespace
+            cr_namespace = self._published_namespace(metadata, self.agentcube_provider.namespace)
 
             cr_object = self.agentcube_provider.get_agent_runtime(cr_name, cr_namespace)
 

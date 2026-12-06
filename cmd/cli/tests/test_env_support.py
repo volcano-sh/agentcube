@@ -169,12 +169,12 @@ class TestPublishRuntimeEnvForwarding:
         }
         MockACProvider.return_value = mock_provider
 
-        runtime = PublishRuntime(verbose=False, provider="agentcube")
+        runtime = PublishRuntime(verbose=False)
         runtime.metadata_service = mock_meta_svc
         runtime.docker_service = mock_docker
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            runtime.publish(Path(tmpdir), provider="agentcube")
+            runtime.publish(Path(tmpdir))
 
         call_kwargs = mock_provider.deploy_agent_runtime.call_args
         passed_env = call_kwargs.kwargs.get("env_vars") or call_kwargs[1].get("env_vars")
@@ -182,49 +182,6 @@ class TestPublishRuntimeEnvForwarding:
         assert "LLM_BASE_URL" in passed_env
         assert passed_env["LLM_BASE_URL"] == "http://llm"
         assert passed_env["LLM_API_KEY"] == "sk-123"
-
-    @patch("agentcube.runtime.publish_runtime.KubernetesProvider")
-    @patch("agentcube.runtime.publish_runtime.DockerService")
-    @patch("agentcube.runtime.publish_runtime.MetadataService")
-    def test_env_forwarded_to_k8s_provider(
-        self, MockMetaSvc, MockDockerSvc, MockK8sProvider
-    ):
-        from agentcube.runtime.publish_runtime import PublishRuntime
-
-        env = {"DB_HOST": "db.internal"}
-        meta = self._make_metadata(env=env)
-
-        mock_meta_svc = MockMetaSvc.return_value
-        mock_meta_svc.load_metadata.return_value = meta
-
-        mock_docker = MockDockerSvc.return_value
-        mock_docker.push_image.return_value = {"pushed_image": "registry.example.com/test:latest"}
-
-        mock_provider = MagicMock()
-        mock_provider.deploy_agent.return_value = {
-            "deployment_name": "test-agent",
-            "service_name": "test-agent",
-            "namespace": "default",
-            "replicas": 1,
-            "container_port": 8080,
-            "node_port": 30080,
-            "service_url": "http://localhost:30080",
-        }
-        mock_provider.wait_for_deployment_ready.return_value = None
-        MockK8sProvider.return_value = mock_provider
-
-        runtime = PublishRuntime(verbose=False, provider="k8s")
-        runtime.metadata_service = mock_meta_svc
-        runtime.docker_service = mock_docker
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            runtime.publish(Path(tmpdir), provider="k8s")
-
-        call_kwargs = mock_provider.deploy_agent.call_args
-        passed_env = call_kwargs.kwargs.get("env_vars") or call_kwargs[1].get("env_vars")
-        assert passed_env is not None
-        assert "DB_HOST" in passed_env
-        assert passed_env["DB_HOST"] == "db.internal"
 
     @patch("agentcube.runtime.publish_runtime.AgentCubeProvider")
     @patch("agentcube.runtime.publish_runtime.DockerService")
@@ -249,12 +206,12 @@ class TestPublishRuntimeEnvForwarding:
         }
         MockACProvider.return_value = mock_provider
 
-        runtime = PublishRuntime(verbose=False, provider="agentcube")
+        runtime = PublishRuntime(verbose=False)
         runtime.metadata_service = mock_meta_svc
         runtime.docker_service = mock_docker
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            runtime.publish(Path(tmpdir), provider="agentcube")
+            runtime.publish(Path(tmpdir))
 
         call_kwargs = mock_provider.deploy_agent_runtime.call_args
         passed_env = call_kwargs.kwargs.get("env_vars") or call_kwargs[1].get("env_vars")

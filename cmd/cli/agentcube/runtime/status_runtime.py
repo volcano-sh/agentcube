@@ -16,15 +16,14 @@
 Status runtime for AgentCube.
 
 This module implements the status command functionality, handling
-the status checking of published agents via AgentCube or Kubernetes.
+the status checking of published agents via AgentCube.
 """
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from agentcube.services.metadata_service import MetadataService
-from agentcube.services.k8s_provider import KubernetesProvider
 from agentcube.services.agentcube_provider import AgentCubeProvider
 
 logger = logging.getLogger(__name__)
@@ -33,36 +32,27 @@ logger = logging.getLogger(__name__)
 class StatusRuntime:
     """Runtime for the status command."""
 
-    def __init__(self, verbose: bool = False, provider: str = "agentcube") -> None:
+    def __init__(self, verbose: bool = False) -> None:
         self.verbose = verbose
-        self.provider = provider
         self.metadata_service = MetadataService(verbose=verbose)
 
-        # Providers for K8s deployments
-        self.agentcube_provider = None         # For agentcube provider (CRD)
-        self.k8s_provider = None    # For k8s provider (Deployment/Service)
+        # Provider for AgentRuntime CR
+        self.agentcube_provider = None
 
-        if provider == "agentcube":
-            try:
-                self.agentcube_provider = AgentCubeProvider(verbose=verbose)
-            except Exception as e:
-                logger.warning(f"Failed to initialize AgentCube provider for CRD: {e}")
-        elif provider == "k8s":
-            try:
-                self.k8s_provider = KubernetesProvider(verbose=verbose)
-            except Exception as e:
-                logger.warning(f"Failed to initialize standard K8s provider: {e}")
+        try:
+            self.agentcube_provider = AgentCubeProvider(verbose=verbose)
+        except Exception as e:
+            logger.warning(f"Failed to initialize AgentCube provider for CRD: {e}")
 
         if verbose:
             logging.basicConfig(level=logging.DEBUG)
 
-    def get_status(self, workspace_path: Path, provider: Optional[str] = None) -> Dict[str, Any]:
+    def get_status(self, workspace_path: Path) -> Dict[str, Any]:
         """
         Get the status of a published agent.
 
         Args:
             workspace_path: Path to the agent workspace directory
-            provider: Override provider
 
         Returns:
             Dict containing agent status information
@@ -82,54 +72,10 @@ class StatusRuntime:
                     "message": "Agent has not been published yet"
                 }
 
-            effective_provider = provider if provider is not None else self.provider
-
-            if effective_provider == "agentcube":
-                # Get status from K8s cluster (AgentRuntime CR)
-                return self._get_cr_k8s_status(metadata)
-            else:
-                # Get status from K8s cluster (standard Deployment/Service)
-                return self._get_k8s_status(metadata)
+            return self._get_cr_k8s_status(metadata)
 
         except Exception as e:
             logger.error(f"Error getting agent status: {e}")
-            return {
-                "status": "error",
-                "error": str(e)
-            }
-
-    def _get_k8s_status(self, metadata) -> Dict[str, Any]:
-        """Get status from K8s cluster (standard Deployment/Service)."""
-        if self.verbose:
-            logger.info(f"Querying Kubernetes for agent status (standard Deployment/Service): {metadata.agent_name}")
-
-        if not self.k8s_provider: # Use the standard K8s provider
-            raise RuntimeError(
-                "Standard K8s provider is not initialized. Ensure Kubernetes is configured."
-            )
-
-        try:
-            k8s_status = self.k8s_provider.get_agent_status(metadata.agent_name)
-
-            # Merge with metadata information
-            result = {
-                "agent_id": metadata.agent_id,
-                "agent_name": metadata.agent_name,
-                "agent_endpoint": metadata.agent_endpoint,
-                "status": k8s_status.get("status"),
-                "version": metadata.version or "N/A",
-                "language": metadata.language,
-                "build_mode": metadata.build_mode,
-                "k8s_deployment": k8s_status
-            }
-
-            if self.verbose:
-                logger.info(f"Kubernetes status retrieved: {result}")
-
-            return result
-
-        except Exception as e:
-            logger.error(f"Failed to get K8s status: {e}")
             return {
                 "status": "error",
                 "error": str(e)

@@ -25,8 +25,6 @@ from pathlib import Path
 from typing import Tuple, Any, Dict, Optional
 
 from agentcube.services.metadata_service import MetadataService
-from agentcube.services.k8s_provider import KubernetesProvider
-from agentcube.services.agentcube_provider import AgentCubeProvider
 
 logger = logging.getLogger(__name__)
 
@@ -34,25 +32,9 @@ logger = logging.getLogger(__name__)
 class InvokeRuntime:
     """Runtime for the invoke command."""
 
-    def __init__(self, verbose: bool = False, provider: str = "agentcube") -> None:
+    def __init__(self, verbose: bool = False) -> None:
         self.verbose = verbose
-        self.provider = provider
         self.metadata_service = MetadataService(verbose=verbose)
-
-        # Providers for K8s deployments
-        self.agentcube_provider = None         # For agentcube provider (CRD)
-        self.k8s_provider = None    # For k8s provider (Deployment/Service)
-
-        if provider == "agentcube":
-            try:
-                self.agentcube_provider = AgentCubeProvider(verbose=verbose)
-            except Exception as e:
-                logger.warning(f"Failed to initialize AgentCube provider for CRD: {e}")
-        elif provider == "k8s":
-            try:
-                self.k8s_provider = KubernetesProvider(verbose=verbose)
-            except Exception as e:
-                logger.warning(f"Failed to initialize standard K8s provider: {e}")
 
         if verbose:
             logging.basicConfig(level=logging.DEBUG)

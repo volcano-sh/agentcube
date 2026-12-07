@@ -797,6 +797,14 @@ func TestHandleSandboxCreate(t *testing.T) {
 			expectMessage: api.ErrAgentRuntimeNotFound.Error(),
 		},
 		{
+			name:          "missing pod template returns 400",
+			kind:          types.AgentRuntimeKind,
+			body:          `{"name":"workload","namespace":"ns"}`,
+			buildErr:      api.ErrTemplateMissing,
+			expectStatus:  http.StatusBadRequest,
+			expectMessage: api.ErrTemplateMissing.Error(),
+		},
+		{
 			name:          "build sandbox internal error",
 			kind:          types.AgentRuntimeKind,
 			body:          `{"name":"workload","namespace":"ns"}`,

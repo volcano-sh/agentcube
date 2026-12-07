@@ -426,6 +426,35 @@ func TestBuildSandboxByAgentRuntime_NotFound(t *testing.T) {
 	}
 }
 
+func TestBuildSandboxByAgentRuntime_NilTemplate(t *testing.T) {
+	agentRuntime := &runtimev1alpha1.AgentRuntime{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ar-nil-template",
+			Namespace: testNamespace,
+		},
+		Spec: runtimev1alpha1.AgentRuntimeSpec{
+			Template: nil,
+		},
+	}
+
+	fakeClient := cubefake.NewSimpleClientset(agentRuntime)
+	factory := cubeinformers.NewSharedInformerFactory(fakeClient, 0)
+	agentRuntimeInformer := factory.Runtime().V1alpha1().AgentRuntimes()
+	assert.NoError(t, agentRuntimeInformer.Informer().GetStore().Add(agentRuntime))
+
+	ifm := &Informers{
+		AgentRuntimeLister:   agentRuntimeInformer.Lister(),
+		AgentRuntimeInformer: agentRuntimeInformer.Informer(),
+		informerFactory:      newFactory(),
+		cubeInformerFactory:  factory,
+	}
+
+	_, _, err := buildSandboxByAgentRuntime(testNamespace, "ar-nil-template", "", 0, ifm)
+	if !errors.Is(err, api.ErrTemplateMissing) {
+		t.Fatalf("expected error %v, got %v", api.ErrTemplateMissing, err)
+	}
+}
+
 func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	agentRuntime := &runtimev1alpha1.AgentRuntime{
 		ObjectMeta: metav1.ObjectMeta{
@@ -594,6 +623,36 @@ func TestBuildSandboxByCodeInterpreter_NotFound(t *testing.T) {
 	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "missing", "", 0, ifm)
 	if !errors.Is(err, api.ErrCodeInterpreterNotFound) {
 		t.Fatalf("expected error %v, got %v", api.ErrCodeInterpreterNotFound, err)
+	}
+}
+
+func TestBuildSandboxByCodeInterpreter_NilTemplate(t *testing.T) {
+	codeInterpreter := &runtimev1alpha1.CodeInterpreter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ci-nil-template",
+			Namespace: testNamespace,
+		},
+		Spec: runtimev1alpha1.CodeInterpreterSpec{
+			AuthMode: runtimev1alpha1.AuthModeNone,
+			Template: nil,
+		},
+	}
+
+	fakeClient := cubefake.NewSimpleClientset(codeInterpreter)
+	factory := cubeinformers.NewSharedInformerFactory(fakeClient, 0)
+	codeInterpreterInformer := factory.Runtime().V1alpha1().CodeInterpreters()
+	assert.NoError(t, codeInterpreterInformer.Informer().GetStore().Add(codeInterpreter))
+
+	ifm := &Informers{
+		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
+		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
+		informerFactory:         newFactory(),
+		cubeInformerFactory:     factory,
+	}
+
+	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "ci-nil-template", "", 0, ifm)
+	if !errors.Is(err, api.ErrTemplateMissing) {
+		t.Fatalf("expected error %v, got %v", api.ErrTemplateMissing, err)
 	}
 }
 

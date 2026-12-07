@@ -12,4 +12,4 @@ langgraph-prebuilt==1.0.1
 langgraph-sdk==0.4.6
 langsmith==0.4.38
 paramiko==4.0.0
-python-multipart==0.0.20
+python-multipart==0.0.31

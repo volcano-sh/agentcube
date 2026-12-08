@@ -62,4 +62,4 @@ Every session created by the SDK is:
 
 ## Next Steps
 
-Now you're ready to see a complex application in action! Check out the **[PCAP Analyzer Walkthrough](./pcap-analyzer.md)**.
+Explore the [AgentCube Examples](https://github.com/volcano-sh/agentcube/tree/main/example) to see more end-to-end workloads built on top of AgentCube.

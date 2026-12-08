@@ -16,7 +16,7 @@ This page provides an overview of the AgentCube repository layout to help you fi
 | `sdk-python/` | The official Python SDK for interacting with AgentCube. |
 | `client-go/` | Generated Go client for AgentCube CRDs. |
 | `docs/` | Project documentation, design proposals, and the Docusaurus website source. |
-| `example/` | Real-world usage examples like the PCAP Analyzer. |
+| `example/` | Real-world usage examples such as the Browser Agent, CodeInterpreter, and AgentRuntime manifests. |
 | `test/` | End-to-end and integration tests. |
 | `hack/` | Scripts for code generation, copyright headers, and boilerplate. |
 

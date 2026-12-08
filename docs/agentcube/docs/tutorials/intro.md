@@ -8,7 +8,6 @@ In this section, we cover:
 
 1. [Your First Agent](./first-agent.md): A deep dive into the `AgentRuntime` custom resource and how to deploy a basic agent.
 2. [Using the Python SDK](./python-sdk.md): How to programmatically interact with isolated sandboxes using our official SDK.
-3. [Real-world Example: PCAP Analyzer](./pcap-analyzer.md): A look at a sophisticated multi-agent system built on top of AgentCube.
 
 ## Prerequisites
 

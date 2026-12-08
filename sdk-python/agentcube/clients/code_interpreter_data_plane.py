@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
-import time
+import uuid
 import os
 import posixpath
 import ast
@@ -219,18 +219,30 @@ class CodeInterpreterDataPlaneClient:
                 self.logger.debug(f"AST parsing fallback error: {e}", exc_info=True)
 
             # Use file-based execution to avoid shell quoting issues and length limits
-            filename = f"script_{int(time.time() * 1000)}.py"
+            filename = f"script_{uuid.uuid4().hex}.py"
             self.write_file(code, filename)
             cmd = ["python3", filename]
         elif lang in ["bash", "sh"]:
             # Also use file execution for bash to be consistent and safe
-            filename = f"script_{int(time.time() * 1000)}.sh"
+            filename = f"script_{uuid.uuid4().hex}.sh"
             self.write_file(code, filename)
             cmd = ["bash", filename]
         else:
             raise ValueError(f"Unsupported language: {language}")
 
-        return self.execute_command(cmd, timeout)
+        try:
+            return self.execute_command(cmd, timeout)
+        finally:
+            self._remove_script(filename)
+
+    def _remove_script(self, filename: str) -> None:
+        """Delete a run_code script from the sandbox. Failures are logged and ignored."""
+        # PicoD has no delete endpoint, so remove the file with a command.
+        try:
+            self.execute_command(["rm", "-f", filename])
+        except Exception as e:
+            # A failed cleanup must not replace the script's own result or error.
+            self.logger.debug("Failed to remove script %s: %s", filename, e)
 
     def write_file(self, content: str, remote_path: str) -> None:
         """Write text content to a file."""

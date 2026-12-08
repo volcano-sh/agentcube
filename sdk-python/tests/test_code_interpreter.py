@@ -35,7 +35,7 @@ os.environ.setdefault("ROUTER_URL", "http://mock-router:8080")
 
 from agentcube.code_interpreter import CodeInterpreterClient
 from agentcube.clients.control_plane import ControlPlaneClient
-from agentcube.exceptions import SessionError, SessionNotFoundError
+from agentcube.exceptions import CommandExecutionError, SessionError, SessionNotFoundError
 
 
 class TestCodeInterpreterClientInit(unittest.TestCase):
@@ -376,6 +376,100 @@ class TestCodeInterpreterDataPlaneExecute(unittest.TestCase):
 
                 body = json.loads(session.request.call_args.kwargs["data"])
                 self.assertEqual(body["command"], expected)
+
+
+class TestCodeInterpreterDataPlaneRunCodeScripts(unittest.TestCase):
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_run_code_uses_a_new_script_per_call_with_the_same_clock(self, mock_create_session):
+        """Two run_code calls in one millisecond write different scripts; catches calls running each other's code."""
+        from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
+
+        session = Mock()
+        session.headers = requests.structures.CaseInsensitiveDict()
+        mock_create_session.return_value = session
+        client = CodeInterpreterDataPlaneClient(
+            session_id="active-session",
+            base_url="http://router/invocations/",
+        )
+
+        for language in ("python", "bash"):
+            with self.subTest(language=language):
+                written_paths = []
+                executed_commands = []
+                client.write_file = Mock(side_effect=lambda content, path: written_paths.append(path))
+                client.execute_command = Mock(
+                    side_effect=lambda command, timeout=None: executed_commands.append(command) or ""
+                )
+
+                with patch('time.time', return_value=1796710591.419):
+                    client.run_code(language, "echo first")
+                    client.run_code(language, "echo second")
+
+                self.assertEqual(len(written_paths), 2)
+                self.assertNotEqual(written_paths[0], written_paths[1])
+                for written_path in written_paths:
+                    self.assertTrue(
+                        any(written_path in " ".join(command) for command in executed_commands),
+                        "script %s is never run" % written_path,
+                    )
+
+    def _client_with_recorded_commands(self, mock_create_session, run_outcome, cleanup_outcome=None):
+        """Builds a client whose execute_command records each command and returns or raises the given outcomes."""
+        from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
+
+        session = Mock()
+        session.headers = requests.structures.CaseInsensitiveDict()
+        mock_create_session.return_value = session
+        client = CodeInterpreterDataPlaneClient(
+            session_id="active-session",
+            base_url="http://router/invocations/",
+        )
+        written_paths = []
+        executed_commands = []
+
+        def fake_execute(command, timeout=None):
+            """Records the command, then returns or raises the outcome for a run or a cleanup."""
+            executed_commands.append(command)
+            outcome = cleanup_outcome if command[0] == "rm" else run_outcome
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        client.write_file = Mock(side_effect=lambda content, path: written_paths.append(path))
+        client.execute_command = Mock(side_effect=fake_execute)
+        return client, written_paths, executed_commands
+
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_run_code_removes_the_script_after_it_runs(self, mock_create_session):
+        """run_code deletes its script after running it; catches scripts piling up in the workspace."""
+        client, written_paths, executed_commands = self._client_with_recorded_commands(mock_create_session, "ok\n", "")
+
+        output = client.run_code("python", "print('ok')")
+
+        self.assertEqual(output, "ok\n")
+        self.assertEqual(executed_commands[-1], ["rm", "-f", written_paths[0]])
+
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_run_code_removes_the_script_when_it_fails(self, mock_create_session):
+        """A failing script still raises its own error and is still removed; catches cleanup skipped on errors."""
+        script_error = CommandExecutionError(exit_code=1, stderr="boom", command=["python3", "x.py"])
+        client, written_paths, executed_commands = self._client_with_recorded_commands(
+            mock_create_session, script_error, ""
+        )
+
+        with self.assertRaises(CommandExecutionError) as raised:
+            client.run_code("python", "raise SystemExit(1)")
+
+        self.assertIs(raised.exception, script_error)
+        self.assertEqual(executed_commands[-1], ["rm", "-f", written_paths[0]])
+
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_run_code_keeps_the_result_when_cleanup_fails(self, mock_create_session):
+        """A failed cleanup does not replace the script's output; catches cleanup errors masking results."""
+        cleanup_error = requests.ConnectionError("router went away")
+        client, _, _ = self._client_with_recorded_commands(mock_create_session, "ok\n", cleanup_error)
+
+        self.assertEqual(client.run_code("bash", "echo ok"), "ok\n")
 
 
 if __name__ == "__main__":

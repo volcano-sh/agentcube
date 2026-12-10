@@ -20,7 +20,6 @@ import time
 import os
 import posixpath
 import ast
-import shlex
 from typing import TYPE_CHECKING, Optional, Any, Callable, Dict, List, Union
 from urllib.parse import quote, urljoin
 
@@ -161,7 +160,7 @@ class CodeInterpreterDataPlaneClient:
         timeout_value = timeout or self.timeout
         timeout_str = f"{timeout_value}s" if isinstance(timeout_value, (int, float)) else str(timeout_value)
 
-        cmd_list = shlex.split(command, posix=True) if isinstance(command, str) else command
+        cmd_list = ["/bin/sh", "-c", command] if isinstance(command, str) else command
 
         payload = {
             "command": cmd_list,
@@ -183,7 +182,7 @@ class CodeInterpreterDataPlaneClient:
         """Execute a shell command.
 
         Args:
-            command: The command to execute, either as a single string or a list of arguments.
+            command: A string is run by ``/bin/sh -c``; a list is run as-is, without a shell.
             timeout: Optional timeout for the command execution.
         """
         result = self.execute_command_result(command, timeout)

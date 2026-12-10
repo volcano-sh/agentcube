@@ -22,6 +22,7 @@ Tests cover:
 - Error handling / resource cleanup
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -346,6 +347,35 @@ class TestCodeInterpreterDataPlaneDownloadPath(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         client.download_file(remote_path, os.path.join(tmp, "out"))
         session.request.assert_not_called()
+
+
+class TestCodeInterpreterDataPlaneExecute(unittest.TestCase):
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_execute_command_sends_shell_for_strings_only(self, mock_create_session):
+        from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
+
+        cases = [
+            ("whoami && pwd", ["/bin/sh", "-c", "whoami && pwd"]),
+            (["echo", "a && b"], ["echo", "a && b"]),
+        ]
+        for command, expected in cases:
+            with self.subTest(command=command):
+                session = Mock()
+                response = requests.Response()
+                response.status_code = 200
+                response._content = b'{"stdout": "ok", "stderr": "", "exit_code": 0}'
+                session.request.return_value = response
+                session.headers = requests.structures.CaseInsensitiveDict()
+                mock_create_session.return_value = session
+
+                client = CodeInterpreterDataPlaneClient(
+                    session_id="active-session",
+                    base_url="http://router/invocations/",
+                )
+                self.assertEqual(client.execute_command(command), "ok")
+
+                body = json.loads(session.request.call_args.kwargs["data"])
+                self.assertEqual(body["command"], expected)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,9 @@ from agentcube.exceptions import CommandExecutionError, SessionError, SessionNot
 if TYPE_CHECKING:
     from agentcube.auth import AuthProvider
 
+# Removing a script is quick, so cleanup must not wait for the client's default timeout.
+SCRIPT_CLEANUP_TIMEOUT_SECONDS = 5
+
 class CodeInterpreterDataPlaneClient:
     """Client for AgentCube Data Plane (Router -> PicoD).
     Handles command execution and file operations via the Router.
@@ -239,7 +242,7 @@ class CodeInterpreterDataPlaneClient:
         """Delete a run_code script from the sandbox. Failures are logged and ignored."""
         # PicoD has no delete endpoint, so remove the file with a command.
         try:
-            self.execute_command(["rm", "-f", filename])
+            self.execute_command(["rm", "-f", filename], timeout=SCRIPT_CLEANUP_TIMEOUT_SECONDS)
         except Exception as e:
             # A failed cleanup must not replace the script's own result or error.
             self.logger.debug("Failed to remove script %s: %s", filename, e)

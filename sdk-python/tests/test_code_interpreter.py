@@ -471,6 +471,27 @@ class TestCodeInterpreterDataPlaneRunCodeScripts(unittest.TestCase):
 
         self.assertEqual(client.run_code("bash", "echo ok"), "ok\n")
 
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_run_code_cleanup_uses_a_short_timeout(self, mock_create_session):
+        """Cleanup gets its own short timeout; catches a short run_code waiting on the 120s client default."""
+        client, _, _ = self._client_with_recorded_commands(mock_create_session, "ok\n", "")
+        cleanup_timeouts = []
+        run_or_cleanup = client.execute_command.side_effect
+
+        def record_cleanup_timeout(command, timeout=None):
+            """Records the timeout passed to the cleanup command, then runs the usual fake."""
+            if command[0] == "rm":
+                cleanup_timeouts.append(timeout)
+            return run_or_cleanup(command, timeout)
+
+        client.execute_command.side_effect = record_cleanup_timeout
+
+        client.run_code("python", "print('ok')", timeout=1)
+
+        self.assertEqual(len(cleanup_timeouts), 1)
+        self.assertIsNotNone(cleanup_timeouts[0])
+        self.assertLess(cleanup_timeouts[0], client.timeout)
+
 
 if __name__ == "__main__":
     unittest.main()

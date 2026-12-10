@@ -346,12 +346,14 @@ class KubernetesProvider:
 
         raise TimeoutError(f"Deployment {name} did not become ready within {timeout} seconds")
 
-    def get_agent_status(self, agent_name: str) -> Dict[str, Any]:
+    def get_agent_status(self, agent_name: str, namespace: Optional[str] = None) -> Dict[str, Any]:
         """
         Get the status of a deployed agent.
 
         Args:
             agent_name: Name of the agent
+            namespace: Namespace the agent is deployed in. Defaults to the
+                provider's namespace.
 
         Returns:
             Dict containing deployment status information
@@ -360,23 +362,24 @@ class KubernetesProvider:
             RuntimeError: If status check fails
         """
         k8s_name = self._sanitize_name(agent_name)
+        namespace = namespace or self.namespace
 
         try:
             # Get deployment status
             deployment = self.apps_api.read_namespaced_deployment(
                 name=k8s_name,
-                namespace=self.namespace
+                namespace=namespace
             )
 
             # Get service info
             service = self.core_api.read_namespaced_service(
                 name=k8s_name,
-                namespace=self.namespace
+                namespace=namespace
             )
 
             # Get pod status
             pods = self.core_api.list_namespaced_pod(
-                namespace=self.namespace,
+                namespace=namespace,
                 label_selector=f"app={k8s_name}"
             )
 
@@ -392,7 +395,7 @@ class KubernetesProvider:
 
             return {
                 "deployment_name": k8s_name,
-                "namespace": self.namespace,
+                "namespace": namespace,
                 "replicas": {
                     "desired": deployment.spec.replicas,
                     "ready": deployment.status.ready_replicas or 0,

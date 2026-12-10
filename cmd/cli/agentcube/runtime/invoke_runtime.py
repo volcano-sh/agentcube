@@ -30,6 +30,33 @@ from agentcube.services.agentcube_provider import AgentCubeProvider
 
 logger = logging.getLogger(__name__)
 
+SESSION_HEADER = "X-Agentcube-Session-Id"
+SESSION_NOT_FOUND_CODE = "SESSION_NOT_FOUND"
+
+
+def _get_header(headers: Optional[Dict[str, str]], name: str) -> Optional[str]:
+    """Return the value of header name, compared case-insensitively, or None."""
+    for key, value in (headers or {}).items():
+        if key.lower() == name.lower():
+            return value
+    return None
+
+
+def _is_session_not_found(response: Any) -> bool:
+    """Return True if the router reported that the requested session is gone."""
+    if response.status_code != 404:
+        return False
+    # Responses forwarded from the sandbox always carry the session header,
+    # while the router's own SESSION_NOT_FOUND error does not. This keeps an
+    # app-level 404 that happens to use the same code from clearing a live session.
+    if SESSION_HEADER in response.headers:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == SESSION_NOT_FOUND_CODE
+
 
 class InvokeRuntime:
     """Runtime for the invoke command."""
@@ -95,11 +122,12 @@ class InvokeRuntime:
             if self.verbose:
                 logger.info(f"Constructed AgentRuntime invocation URL: {final_endpoint}")
 
-        # Add session ID to headers if it exists
-        if metadata.session_id:
-            if headers is None:
-                headers = {}
-            headers["X-Agentcube-Session-Id"] = metadata.session_id
+        # A session ID passed explicitly by the user takes precedence, and the
+        # CLI then leaves the saved session_id in metadata untouched.
+        headers = dict(headers or {})
+        manage_session = _get_header(headers, SESSION_HEADER) is None
+        if manage_session and metadata.session_id:
+            headers[SESSION_HEADER] = metadata.session_id
 
         # Step 2: Invoke the agent
         response = asyncio.run(self._invoke_agent_via_agentcube(
@@ -107,7 +135,8 @@ class InvokeRuntime:
             payload=payload,
             headers=headers,
             endpoint=final_endpoint,
-            workspace_path=workspace_path
+            workspace_path=workspace_path,
+            manage_session=manage_session,
         ))
 
         if self.verbose:
@@ -146,7 +175,8 @@ class InvokeRuntime:
         payload: Dict[str, Any],
         headers: Optional[Dict[str, str]],
         endpoint: str,
-        workspace_path: Path
+        workspace_path: Path,
+        manage_session: bool = True,
     ) -> Any:
         """Invoke the agent via AgentCube API."""
         if self.verbose:
@@ -155,7 +185,9 @@ class InvokeRuntime:
         try:
             # Try direct HTTP invocation first (for local testing)
             if endpoint.startswith("http"):
-                response = await self._direct_http_invocation(endpoint, payload, headers, workspace_path)
+                response = await self._direct_http_invocation(
+                    endpoint, payload, headers, workspace_path, manage_session=manage_session
+                )
 
             return response
 
@@ -167,9 +199,16 @@ class InvokeRuntime:
         endpoint: str,
         payload: Dict[str, Any],
         headers: Optional[Dict[str, str]],
-        workspace_path: Path
+        workspace_path: Path,
+        manage_session: bool = True,
     ) -> Dict[str, Any]:
-        """Perform direct HTTP invocation of the agent."""
+        """Perform direct HTTP invocation of the agent.
+
+        When manage_session is True, the session ID returned by the router is
+        saved to agent_metadata.yaml, and a saved session that the router no
+        longer knows (404 SESSION_NOT_FOUND) is cleared from it. When the user
+        passed the session header explicitly, metadata is left untouched.
+        """
         import httpx
 
         # Prepare request headers
@@ -177,6 +216,7 @@ class InvokeRuntime:
         if headers:
             request_headers.update(headers)
 
+        session_error = None
         try:
             # Increase timeout for long-running agent tasks
             timeout = httpx.Timeout(
@@ -195,23 +235,29 @@ class InvokeRuntime:
                     json=payload,
                     headers=request_headers
                 )
-                response.raise_for_status()
+                sent_session_id = _get_header(request_headers, SESSION_HEADER)
+                if sent_session_id and _is_session_not_found(response):
+                    session_error = self._handle_session_not_found(
+                        workspace_path, sent_session_id, manage_session
+                    )
+                else:
+                    response.raise_for_status()
 
-                # Save session ID from response header
-                if "X-Agentcube-Session-Id" in response.headers:
-                    session_id = response.headers["X-Agentcube-Session-Id"]
-                    self.metadata_service.update_metadata(workspace_path, {"session_id": session_id})
+                    # Save session ID from response header
+                    if manage_session and SESSION_HEADER in response.headers:
+                        session_id = response.headers[SESSION_HEADER]
+                        self.metadata_service.update_metadata(workspace_path, {"session_id": session_id})
 
-                # Try to parse JSON response
-                try:
-                    return response.json()
-                except Exception:
-                    # If not JSON, return text response
-                    return {
-                        "response": response.text,
-                        "status_code": response.status_code,
-                        "headers": dict(response.headers)
-                    }
+                    # Try to parse JSON response
+                    try:
+                        return response.json()
+                    except Exception:
+                        # If not JSON, return text response
+                        return {
+                            "response": response.text,
+                            "status_code": response.status_code,
+                            "headers": dict(response.headers)
+                        }
 
         except httpx.TimeoutException as e:
             if self.verbose:
@@ -233,3 +279,28 @@ class InvokeRuntime:
 
         except Exception as e:
             raise RuntimeError(f"HTTP invocation failed: {str(e)}")
+
+        # Only reached when the router reported the session as not found.
+        raise RuntimeError(session_error)
+
+    def _handle_session_not_found(self, workspace_path: Path, sent_session_id: str, manage_session: bool) -> str:
+        """Clear a stale saved session if needed and return the error message to show."""
+        if not manage_session:
+            return (
+                f"Session {sent_session_id} has expired or no longer exists. "
+                f"Remove or update the {SESSION_HEADER} header and re-run the command."
+            )
+        # Only clear the saved session if it is still the one that was sent, so a
+        # late 404 from an earlier invoke does not wipe out a newer session.
+        saved_session_id = self.metadata_service.load_metadata(workspace_path).session_id
+        if saved_session_id == sent_session_id:
+            self.metadata_service.update_metadata(workspace_path, {"session_id": None})
+        elif saved_session_id:
+            return (
+                f"Session {sent_session_id} has expired or no longer exists. "
+                "agent_metadata.yaml already holds a different session; re-run the command to use it."
+            )
+        return (
+            f"Session {sent_session_id} has expired or no longer exists. "
+            "It has been cleared from agent_metadata.yaml; re-run the command to start a new session."
+        )

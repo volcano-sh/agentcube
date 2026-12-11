@@ -330,6 +330,27 @@ class TestCodeInterpreterDataPlaneDownloadPath(unittest.TestCase):
                 self.assertEqual(url, "http://router/invocations/" + expected_suffix)
 
     @patch('agentcube.clients.code_interpreter_data_plane.create_session')
+    def test_download_file_closes_response_when_destination_cannot_be_opened(self, mock_create_session):
+        from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
+
+        session = mock_create_session.return_value
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = Mock()
+        session.request.return_value = response
+
+        client = CodeInterpreterDataPlaneClient(
+            session_id="active-session",
+            base_url="http://router/invocations/",
+        )
+        with tempfile.TemporaryDirectory() as destination:
+            with self.assertRaises(OSError):
+                client.download_file("remote.txt", destination)
+
+        response.raw.close.assert_called_once_with()
+        response.raw.release_conn.assert_called_once_with()
+
+    @patch('agentcube.clients.code_interpreter_data_plane.create_session')
     def test_download_file_rejects_paths_outside_files_endpoint(self, mock_create_session):
         from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
 

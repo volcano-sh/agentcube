@@ -273,12 +273,12 @@ class CodeInterpreterDataPlaneClient:
         clean_path = posixpath.normpath(remote_path.lstrip("/"))
         if clean_path in (".", "..") or clean_path.startswith("../"):
             raise ValueError(f"Invalid remote path: {remote_path!r}")
-        resp = self._request("GET", f"api/files/{quote(clean_path, safe='/')}", stream=True)
-        if os.path.dirname(local_path):
-            os.makedirs(os.path.dirname(local_path), exist_ok=True)
-        with open(local_path, 'wb') as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
+        with self._request("GET", f"api/files/{quote(clean_path, safe='/')}", stream=True) as resp:
+            if os.path.dirname(local_path):
+                os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            with open(local_path, 'wb') as f:
+                for chunk in resp.iter_content(chunk_size=8192):
+                    f.write(chunk)
 
     def list_files(self, path: str = ".") -> Any:
         """List files in a directory."""

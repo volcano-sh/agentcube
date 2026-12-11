@@ -143,6 +143,7 @@ func TestServerCreateSandbox(t *testing.T) {
 		storeErr               error
 		createSandboxErr       error
 		createClaimErr         error
+		deleteErr              error
 		podIPErr               error
 		readyErr               error
 		updateErr              error
@@ -193,6 +194,27 @@ func TestServerCreateSandbox(t *testing.T) {
 			expectClaimCalls:       1,
 			expectDeleteCalls:      1,
 			expectStoreDeleteCalls: 1,
+		},
+		{
+			name:              "sandbox rollback delete failure preserves store placeholder",
+			updateErr:         errors.New("update failed"),
+			deleteErr:         errors.New("delete failed"),
+			sendResult:        true,
+			expectErr:         true,
+			expectCreateCalls: 1,
+			expectUpdateCalls: 1,
+			expectDeleteCalls: 1,
+		},
+		{
+			name:              "sandbox claim rollback delete failure preserves store placeholder",
+			sandboxClaim:      true,
+			updateErr:         errors.New("update failed"),
+			deleteErr:         errors.New("delete failed"),
+			sendResult:        true,
+			expectErr:         true,
+			expectClaimCalls:  1,
+			expectUpdateCalls: 1,
+			expectDeleteCalls: 1,
 		},
 		{
 			name:                   "pod ip lookup fails triggers rollback",
@@ -261,11 +283,11 @@ func TestServerCreateSandbox(t *testing.T) {
 	})
 	patches.ApplyFunc(deleteSandbox, func(_ context.Context, _ dynamic.Interface, _, _ string) error {
 		deleteCalls++
-		return nil
+		return cur.deleteErr
 	})
 	patches.ApplyFunc(deleteSandboxClaim, func(_ context.Context, _ dynamic.Interface, _, _ string) error {
 		deleteCalls++
-		return nil
+		return cur.deleteErr
 	})
 	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, _, _, _ string) (string, error) {
 		if cur.podIPErr != nil {

@@ -167,9 +167,12 @@ func (s *Server) handleSandboxCreate(c *gin.Context, kind string) {
 	sandbox, sandboxClaim, sandboxEntry, err := s.buildSandboxResources(sandboxReq, ownerID)
 	if err != nil {
 		klog.Errorf("build sandbox failed %s/%s: %v", sandboxReq.Namespace, sandboxReq.Name, err)
-		if errors.Is(err, api.ErrAgentRuntimeNotFound) || errors.Is(err, api.ErrCodeInterpreterNotFound) {
+		switch {
+		case errors.Is(err, api.ErrAgentRuntimeNotFound), errors.Is(err, api.ErrCodeInterpreterNotFound):
 			respondError(c, http.StatusNotFound, err.Error())
-		} else {
+		case errors.Is(err, api.ErrTemplateMissing):
+			respondError(c, http.StatusBadRequest, err.Error())
+		default:
 			respondError(c, http.StatusInternalServerError, "internal server error")
 		}
 		return

@@ -284,6 +284,10 @@ func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, r
 		return nil, nil, fmt.Errorf("failed to get agent runtime %s/%s: %w", namespace, name, err)
 	}
 
+	if agentRuntimeObj.Spec.Template == nil {
+		return nil, nil, api.ErrTemplateMissing
+	}
+
 	sessionID := uuid.New().String()
 	sandboxName := fmt.Sprintf("%s-%s", name, RandString(8))
 
@@ -347,6 +351,10 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 			return nil, nil, nil, api.ErrCodeInterpreterNotFound
 		}
 		return nil, nil, nil, fmt.Errorf("failed to get code interpreter %s/%s: %w", namespace, codeInterpreterName, err)
+	}
+
+	if codeInterpreterObj.Spec.Template == nil {
+		return nil, nil, nil, api.ErrTemplateMissing
 	}
 
 	// Check public key available unless authMode is none

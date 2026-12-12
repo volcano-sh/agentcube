@@ -1084,3 +1084,36 @@ func TestHandleDeleteSandbox_KubernetesResult(t *testing.T) {
 		}
 	}
 }
+
+// After the Kubernetes object is gone, a failed store delete must still be
+// reported: the session would otherwise point at a sandbox that no longer exists.
+func TestHandleDeleteSandbox_StoreDeleteFailureReturns500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, kind := range []string{types.SandboxKind, types.SandboxClaimsKind} {
+		t.Run(kind, func(t *testing.T) {
+			s := newFakeServer()
+			fs := &fakeStore{}
+			s.storeClient = fs
+			patches := gomonkey.NewPatches()
+			defer patches.Reset()
+			patches.ApplyMethod(reflect.TypeOf(fs), "GetSandboxBySessionID", func(_ *fakeStore, _ context.Context, _ string) (*types.SandboxInfo, error) {
+				return &types.SandboxInfo{Kind: kind, Name: "sandbox-1", SandboxNamespace: "default"}, nil
+			})
+			patches.ApplyMethod(reflect.TypeOf(fs), "DeleteSandboxBySessionID", func(f *fakeStore, _ context.Context, _ string) error {
+				f.deleteSessionCalls++
+				return errors.New("store unavailable")
+			})
+			// An empty tracker returns NotFound, which the shared helpers treat as a successful delete.
+			s.k8sClient.dynamicClient = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodDelete, "/sandboxes/session-1", nil)
+			c.Params = gin.Params{{Key: "sessionId", Value: "session-1"}}
+
+			s.handleDeleteSandbox(c)
+
+			require.Equal(t, http.StatusInternalServerError, w.Code)
+			require.Equal(t, 1, fs.deleteSessionCalls, "the store delete must be attempted after the Kubernetes delete")
+		})
+	}
+}

@@ -469,9 +469,10 @@ func TestRouterPath_DisconnectKillsSubprocess(t *testing.T) {
 	cancelReq()
 
 	select {
-	case <-done:
-		// The HTTP round-trip ended promptly after the client disconnected.
-		// The server killed the subprocess instead of letting it run to completion.
+	case err := <-done:
+		// The HTTP round-trip ended promptly because the client disconnected:
+		// the server killed the subprocess instead of letting it run to completion.
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(5 * time.Second):
 		t.Fatal("HTTP round-trip did not end after client disconnect: subprocess was not killed (pre-fix behavior)")
 	}

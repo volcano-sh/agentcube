@@ -58,11 +58,10 @@ pip install -e .
 
 - **Multi-language Support**: Python, Java (with more languages planned)
 - **Flexible Build Modes**: Local Docker builds and cloud builds
-- **Multi-Provider Deployment**: Support for AgentCube CRDs and standard Kubernetes deployments
+- **AgentRuntime Deployment**: Deploys agents as AgentCube `AgentRuntime` CRs on Kubernetes
 - **AgentCube Integration**: Seamless publishing and management
 - **Developer-friendly**: Rich CLI experience with detailed feedback
 - **CI/CD Ready**: Python SDK for programmatic access
-- **Extensible Architecture**: Plugin system for custom providers
 
 ## Installation
 
@@ -108,26 +107,12 @@ AgentCube CLI follows a modular four-layer architecture:
 3. **Operations Layer**: Core domain logic
 4. **Services Layer**: External integrations
 
-## Deployment Providers
+## Deployment
 
-AgentCube supports two deployment providers:
-
-### AgentCube Provider (Default)
-
-Deploys agents using AgentCube's custom AgentRuntime CRDs, providing enhanced agent lifecycle management and integration with the AgentCube ecosystem.
+Deploys agents using AgentCube's custom `AgentRuntime` CRDs, providing lifecycle management and integration with the AgentCube ecosystem.
 
 ```bash
-kubectl agentcube publish -f examples/hello-agent --provider agentcube
-```
-
-### Standard Kubernetes Provider
-
-Deploys agents as standard Kubernetes Deployments and Services, suitable for environments without AgentCube CRDs installed.
-
-```bash
-kubectl agentcube publish -f examples/hello-agent --provider k8s \
-  --node-port 30080 \
-  --replicas 3
+kubectl agentcube publish -f examples/hello-agent
 ```
 
 ## Command Reference
@@ -179,16 +164,13 @@ Options:
   --description TEXT      Agent description
   --region TEXT           Deployment region
   --cloud-provider TEXT   Cloud provider name (e.g., huawei)
-  --provider TEXT         Target provider for deployment (agentcube, k8s). 'agentcube' deploys AgentRuntime CR, 'k8s' deploys standard K8s Deployment/Service. [default: agentcube]
-  --node-port INTEGER     Specific NodePort to use (30000-32767) for K8s deployment
-  --replicas INTEGER      Number of replicas for K8s deployment (default: 1)
-  --endpoint TEXT         Custom API endpoint for AgentCube or Kubernetes cluster
+  --endpoint TEXT         Custom API endpoint for AgentCube
   --namespace TEXT        Kubernetes namespace to use for deployment [default: default]
   --verbose               Enable detailed logging
 ```
 
 ### `kubectl agentcube invoke`
-Invoke a published agent via AgentCube or Kubernetes.
+Invoke a published agent via AgentCube.
 
 ```bash
 kubectl agentcube invoke [OPTIONS]
@@ -197,7 +179,6 @@ Options:
   -f, --workspace TEXT    Path to the agent workspace directory [default: .]
   --payload TEXT          JSON-formatted input passed to the agent [default: {}]
   --header TEXT           Custom HTTP headers (e.g., 'Authorization: Bearer token')
-  --provider TEXT         Target provider for deployment (agentcube, k8s). 'agentcube' deploys AgentRuntime CR, 'k8s' deploys standard K8s Deployment/Service. [default: agentcube]
   --verbose               Enable detailed logging
 ```
 
@@ -209,7 +190,6 @@ kubectl agentcube status [OPTIONS]
 
 Options:
   -f, --workspace TEXT    Path to the agent workspace directory [default: .]
-  --provider TEXT         Target provider for deployment (agentcube, k8s). 'agentcube' deploys AgentRuntime CR, 'k8s' deploys standard K8s Deployment/Service. [default: agentcube]
   --verbose               Enable detailed logging
 ```
 
@@ -274,9 +254,8 @@ Supported with Maven-based builds and OpenJDK runtime.
    - Run `kubectl agentcube publish` before trying to invoke
    - Check that the build completed successfully
 
-4. **"Provider not found"**
-   - Ensure you're using a valid provider: `agentcube` or `k8s`
-   - Check that your Kubernetes cluster has the required CRDs (for agentcube provider)
+4. **"AgentRuntime CRD not found"**
+   - Check that your Kubernetes cluster has the required AgentCube CRDs installed
 
 ### Getting Help
 

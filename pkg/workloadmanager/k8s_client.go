@@ -25,17 +25,13 @@ import (
 	cubeinformers "github.com/volcano-sh/agentcube/client-go/informers/externalversions"
 	runtimev1alpha1 "github.com/volcano-sh/agentcube/pkg/apis/runtime/v1alpha1"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
-	listersv1 "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
@@ -53,8 +49,6 @@ var (
 	SessionIdLabelKey = "runtime.agentcube.io/session-id" // revive:disable-line:var-naming - keep label backward compatible
 	// WorkloadNameLabelKey labels key for workload name
 	WorkloadNameLabelKey = "runtime.agentcube.io/workload-name"
-	// SandboxNameLabelKey labels key for sandbox name
-	SandboxNameLabelKey = "runtime.agentcube.io/sandbox-name"
 	// LastActivityAnnotationKey Annotation key for last activity time
 	LastActivityAnnotationKey = "last-activity-time"
 	// IdleTimeoutAnnotationKey key for idle timeout
@@ -69,10 +63,7 @@ type K8sClient struct {
 	baseConfig          *rest.Config // Store base config for creating user clients
 	clientCache         *ClientCache // LRU cache for user clients
 	dynamicInformer     dynamicinformer.DynamicSharedInformerFactory
-	informerFactory     informers.SharedInformerFactory
 	cubeInformerFactory cubeinformers.SharedInformerFactory
-	podInformer         cache.SharedIndexInformer
-	podLister           listersv1.PodLister
 }
 
 type sandboxEntry struct {
@@ -128,15 +119,8 @@ func NewK8sClient() (*K8sClient, error) {
 		return nil, fmt.Errorf("failed to create dynamic client: %w", err)
 	}
 
-	// Create informer factory for core resources (Pods, etc.)
-	informerFactory := informers.NewSharedInformerFactory(clientset, 0)
-
 	// Create shared informer factory for typed objects
 	cubeInformerFactory := cubeinformers.NewSharedInformerFactory(cubeClientset, 0)
-
-	// Get pod informer and lister
-	podInformer := informerFactory.Core().V1().Pods().Informer()
-	podLister := informerFactory.Core().V1().Pods().Lister()
 
 	return &K8sClient{
 		clientset:           clientset,
@@ -145,10 +129,7 @@ func NewK8sClient() (*K8sClient, error) {
 		baseConfig:          config,
 		clientCache:         NewClientCache(100), // Cache up to 100 clients
 		dynamicInformer:     dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0),
-		informerFactory:     informerFactory,
 		cubeInformerFactory: cubeInformerFactory,
-		podInformer:         podInformer,
-		podLister:           podLister,
 	}, nil
 }
 
@@ -331,52 +312,6 @@ func (u *UserK8sClient) DeleteSandbox(ctx context.Context, namespace, sandboxNam
 // DeleteSandboxClaim deletes a SandboxClaim resource using user's permissions
 func (u *UserK8sClient) DeleteSandboxClaim(ctx context.Context, namespace, sandboxClaimName string) error {
 	return deleteSandboxClaim(ctx, u.dynamicClient, namespace, sandboxClaimName)
-}
-
-// GetSandboxPodIP gets the IP address of the pod corresponding to the Sandbox
-func (c *K8sClient) GetSandboxPodIP(ctx context.Context, namespace, sandboxName, podName string) (string, error) {
-	// An explicit Pod name comes from the live Sandbox object. Read the Pod from
-	// the API too, so a lagging informer cannot reject an otherwise ready Sandbox.
-	if podName != "" {
-		pod, err := c.clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
-		if err != nil {
-			return "", fmt.Errorf("failed to get sandbox pod %s/%s: %w", namespace, podName, err)
-		}
-		return validateAndGetPodIP(pod)
-	}
-
-	// Find pod through label selector (sandbox-name label we set)
-	pods, err := c.podLister.Pods(namespace).List(labels.SelectorFromSet(map[string]string{SandboxNameLabelKey: sandboxName}))
-	if err != nil {
-		return "", fmt.Errorf("failed to list pods from cache: %w", err)
-	}
-	// Find the pod that belongs to this sandbox by checking ownerReferences
-	for _, pod := range pods {
-		for _, ownerRef := range pod.OwnerReferences {
-			if ownerRef.Kind == "Sandbox" && ownerRef.Name == sandboxName {
-				if ownerRef.Controller == nil || *ownerRef.Controller {
-					return validateAndGetPodIP(pod)
-				}
-			}
-		}
-	}
-
-	return "", fmt.Errorf("no pod found for sandbox %s", sandboxName)
-}
-
-// validateAndGetPodIP validates pod status and returns IP
-func validateAndGetPodIP(pod *corev1.Pod) (string, error) {
-	// Check if Pod is running
-	if pod.Status.Phase != corev1.PodRunning {
-		return "", fmt.Errorf("pod not running yet, status: %s", pod.Status.Phase)
-	}
-
-	// Check if Pod IP is assigned
-	if pod.Status.PodIP == "" {
-		return "", fmt.Errorf("pod IP not assigned yet")
-	}
-
-	return pod.Status.PodIP, nil
 }
 
 // WaitForSandboxReady waits for the Sandbox to be ready

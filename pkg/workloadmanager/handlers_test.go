@@ -101,13 +101,15 @@ func readySandbox() *sandboxv1beta1.Sandbox {
 			Name:              "sandbox-1",
 			Namespace:         "ns-1",
 			UID:               "uid-123",
-			Annotations:       map[string]string{sandboxv1beta1.SandboxPodNameAnnotation: "pod-1"}, //nolint:staticcheck // Exercise legacy Pod-name handling.
 			CreationTimestamp: metav1.Now(),
 		},
-		Status: sandboxv1beta1.SandboxStatus{Conditions: []metav1.Condition{{
-			Type:   string(sandboxv1beta1.SandboxConditionReady),
-			Status: metav1.ConditionTrue,
-		}}},
+		Status: sandboxv1beta1.SandboxStatus{
+			Conditions: []metav1.Condition{{
+				Type:   string(sandboxv1beta1.SandboxConditionReady),
+				Status: metav1.ConditionTrue,
+			}},
+			PodIPs: []string{"10.0.0.9"},
+		},
 	}
 }
 
@@ -143,7 +145,7 @@ func TestServerCreateSandbox(t *testing.T) {
 		storeErr               error
 		createSandboxErr       error
 		createClaimErr         error
-		podIPErr               error
+		missingPodIP           bool
 		readyErr               error
 		updateErr              error
 		updateActivityErr      error
@@ -195,8 +197,8 @@ func TestServerCreateSandbox(t *testing.T) {
 			expectStoreDeleteCalls: 1,
 		},
 		{
-			name:                   "pod ip lookup fails triggers rollback",
-			podIPErr:               errors.New("pod ip missing"),
+			name:                   "missing pod ip triggers rollback",
+			missingPodIP:           true,
 			sendResult:             true,
 			expectErr:              true,
 			expectCreateCalls:      1,
@@ -267,12 +269,6 @@ func TestServerCreateSandbox(t *testing.T) {
 		deleteCalls++
 		return nil
 	})
-	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, _, _, _ string) (string, error) {
-		if cur.podIPErr != nil {
-			return "", cur.podIPErr
-		}
-		return "10.0.0.9", nil
-	})
 	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForSandboxEntryPointsReady", func(_ *Server, _ context.Context, _ string, _ *sandboxEntry) error {
 		return cur.readyErr
 	})
@@ -306,7 +302,11 @@ func TestServerCreateSandbox(t *testing.T) {
 			resultChan := make(chan SandboxStatusUpdate, 1)
 			sb := readySandbox()
 			if tt.sendResult {
-				resultChan <- SandboxStatusUpdate{Sandbox: sb.DeepCopy()}
+				readySb := sb.DeepCopy()
+				if tt.missingPodIP {
+					readySb.Status.PodIPs = nil
+				}
+				resultChan <- SandboxStatusUpdate{Sandbox: readySb}
 			}
 
 			claim := (*extensionsv1beta1.SandboxClaim)(nil)
@@ -373,9 +373,6 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 				"namespace":         "ns-1",
 				"uid":               "adopted-uid",
 				"creationTimestamp": metav1.Now().Format(time.RFC3339),
-				"annotations": map[string]interface{}{
-					sandboxv1beta1.SandboxPodNameAnnotation: "warm-pool-pod-abc", //nolint:staticcheck // Exercise legacy warm-pool Pod-name handling.
-				},
 			},
 			"status": map[string]interface{}{
 				"conditions": []interface{}{
@@ -384,6 +381,7 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 						"status": string(metav1.ConditionTrue),
 					},
 				},
+				"podIPs": []interface{}{"10.0.0.10"},
 			},
 		},
 	}
@@ -405,7 +403,6 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 	storeInst := &recordingStore{}
 	server := &Server{k8sClient: &K8sClient{}, storeClient: storeInst}
 
-	var gotNamespace, gotSandboxName, gotPodName string
 	patches := gomonkey.NewPatches()
 	defer patches.Reset()
 
@@ -414,12 +411,6 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 	})
 	patches.ApplyFunc(deleteSandboxClaim, func(_ context.Context, _ dynamic.Interface, _, _ string) error {
 		return nil
-	})
-	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, namespace, sandboxName, podName string) (string, error) {
-		gotNamespace = namespace
-		gotSandboxName = sandboxName
-		gotPodName = podName
-		return "10.0.0.10", nil
 	})
 	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForSandboxEntryPointsReady", func(_ *Server, _ context.Context, _ string, _ *sandboxEntry) error {
 		return nil
@@ -442,9 +433,6 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 	require.NotNil(t, resp)
 	require.Equal(t, "ci-claim", resp.SandboxName)
 	require.Equal(t, "adopted-uid", resp.SandboxID)
-	require.Equal(t, "ns-1", gotNamespace)
-	require.Equal(t, "warm-pool-sandbox-abc", gotSandboxName)
-	require.Equal(t, "warm-pool-pod-abc", gotPodName)
 
 	require.NotNil(t, storeInst.lastUpdated)
 	require.Equal(t, types.SandboxClaimsKind, storeInst.lastUpdated.Kind)

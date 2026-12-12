@@ -184,7 +184,7 @@ collect_component_logs() {
     # 3. Collect Sandbox Pods logs (per-container: picod, user agent containers, etc.)
     echo "Collecting sandbox pods logs (picod/user containers per container)..."
     local sandbox_pods=$(kubectl -n "${AGENTCUBE_NAMESPACE}" get pods \
-        -l runtime.agentcube.io/sandbox-name \
+        -l agents.x-k8s.io/sandbox-name-hash \
         -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || echo "")
     for pod in $(echo "$sandbox_pods" | tr ' ' '\n' | grep -v '^$'); do
         kubectl -n "${AGENTCUBE_NAMESPACE}" describe pod "$pod" \

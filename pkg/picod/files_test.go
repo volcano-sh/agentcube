@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseFileMode(t *testing.T) {
@@ -382,4 +383,94 @@ func TestHandleJSONBase64Upload_Content(t *testing.T) {
 			assert.Equal(t, tt.expectedData, string(data))
 		})
 	}
+}
+
+func TestSanitizePath_BlocksSymlinkedDirectoryEscape(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "picod-sanitize-symlink-*")
+	require.NoError(t, err)
+	defer os.RemoveAll(tmpDir)
+
+	resolvedTmpDir, err := filepath.EvalSymlinks(tmpDir)
+	require.NoError(t, err)
+
+	externalDir, err := os.MkdirTemp("", "picod-sanitize-external-*")
+	require.NoError(t, err)
+	defer os.RemoveAll(externalDir)
+
+	// A symlink inside the workspace that points outside of it.
+	require.NoError(t, os.Symlink(externalDir, filepath.Join(tmpDir, "escape-link")))
+	// A symlink that stays inside the workspace, which must keep working.
+	require.NoError(t, os.Mkdir(filepath.Join(tmpDir, "real"), 0755))
+	require.NoError(t, os.Symlink(filepath.Join(tmpDir, "real"), filepath.Join(tmpDir, "inside-link")))
+
+	server := &Server{workspaceDir: tmpDir}
+
+	tests := []struct {
+		name    string
+		path    string
+		wantErr bool
+	}{
+		{
+			name:    "existing symlinked directory",
+			path:    "escape-link",
+			wantErr: true,
+		},
+		{
+			name:    "new file through symlinked directory",
+			path:    "escape-link/new.txt",
+			wantErr: true,
+		},
+		{
+			name:    "new nested directory through symlinked directory",
+			path:    "escape-link/new/dir/file.txt",
+			wantErr: true,
+		},
+		{
+			name:    "new file through symlink pointing inside workspace",
+			path:    "inside-link/new.txt",
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolved, err := server.sanitizePath(tt.path)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "escapes workspace jail")
+				return
+			}
+			require.NoError(t, err)
+			// Non-existent paths must be returned in canonical form so that a
+			// later MkdirAll/WriteFile cannot follow a symlink out of the jail.
+			assert.Equal(t, filepath.Join(resolvedTmpDir, "real", "new.txt"), resolved)
+		})
+	}
+}
+
+func TestHandleJSONBase64Upload_BlocksSymlinkEscape(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "picod-upload-symlink-*")
+	require.NoError(t, err)
+	defer os.RemoveAll(tmpDir)
+
+	externalDir, err := os.MkdirTemp("", "picod-upload-external-*")
+	require.NoError(t, err)
+	defer os.RemoveAll(externalDir)
+
+	require.NoError(t, os.Symlink(externalDir, filepath.Join(tmpDir, "escape-link")))
+
+	server := &Server{}
+	require.NoError(t, server.setWorkspace(tmpDir))
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request, _ = http.NewRequest("POST", "/api/files", bytes.NewBufferString(
+		`{"path": "escape-link/escaped.txt", "content": "cHduZWQ="}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	server.UploadFileHandler(c)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	_, statErr := os.Stat(filepath.Join(externalDir, "escaped.txt"))
+	assert.True(t, os.IsNotExist(statErr), "file must not be written outside the workspace")
 }

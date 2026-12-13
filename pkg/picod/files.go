@@ -18,6 +18,7 @@ package picod
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -94,7 +95,7 @@ func (s *Server) handleMultipartUpload(c *gin.Context) {
 
 	// Create directory
 	dir := filepath.Dir(safePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := s.mkdirSafe(dir); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": fmt.Sprintf("Failed to create directory: %v", err),
 			"code":  http.StatusInternalServerError,
@@ -186,7 +187,7 @@ func (s *Server) handleJSONBase64Upload(c *gin.Context) {
 
 	// Create directory
 	dir := filepath.Dir(safePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := s.mkdirSafe(dir); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": fmt.Sprintf("Failed to create directory: %v", err),
 			"code":  http.StatusInternalServerError,
@@ -483,20 +484,60 @@ func (s *Server) sanitizePath(p string) (string, error) {
 	}
 
 	// At this point, fullPathCandidate is proven to be within resolvedWorkspace or is resolvedWorkspace itself.
-	// Now, attempt to resolve symlinks for the final path. If this resolution leads outside the workspace,
+	// Attempt to resolve symlinks for the final path. If the resolution leads outside the workspace,
 	// it indicates a symlink attack.
-	resolvedFinalPath, err := filepath.EvalSymlinks(fullPathCandidate)
-	if err == nil {
-		// If resolvedFinalPath exists and is a symlink, re-check it against the workspace
-		finalRelPath, finalRelErr := filepath.Rel(resolvedWorkspace, resolvedFinalPath)
-		if finalRelErr != nil || strings.HasPrefix(finalRelPath, ".."+string(os.PathSeparator)) || finalRelPath == ".." {
+	if resolvedFinalPath, err := filepath.EvalSymlinks(fullPathCandidate); err == nil {
+		if !isWithinWorkspace(resolvedWorkspace, resolvedFinalPath) {
 			return "", fmt.Errorf("access denied: resolved path '%s' (from '%s') escapes workspace jail via symlink", resolvedFinalPath, p)
 		}
 		return resolvedFinalPath, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("access denied: failed to resolve path '%s': %w", p, err)
 	}
 
-	// If the path does not exist (e.g., a new file/directory is being created),
-	// we have already verified that fullPathCandidate (the intended location) is safe.
-	// Return its absolute, cleaned form.
-	return fullPathCandidate, nil
+	// The final path does not exist (e.g., a new file/directory is being created).
+	// Resolve the deepest existing ancestor and rebuild the path from it, so that a
+	// symlinked parent cannot redirect a later MkdirAll/WriteFile outside the
+	// workspace.  Checking only the lexical path is insufficient because
+	// filepath.Join does not follow symlinks.
+	existing := fullPathCandidate
+	var remainder []string
+	for {
+		if _, statErr := os.Lstat(existing); statErr == nil {
+			break
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", fmt.Errorf("access denied: failed to inspect path '%s': %w", p, statErr)
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			break
+		}
+		remainder = append([]string{filepath.Base(existing)}, remainder...)
+		existing = parent
+	}
+
+	resolvedAncestor, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return "", fmt.Errorf("access denied: failed to resolve path '%s': %w", p, err)
+	}
+	if !isWithinWorkspace(resolvedWorkspace, resolvedAncestor) {
+		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail via symlink", p)
+	}
+	if len(remainder) == 0 {
+		return resolvedAncestor, nil
+	}
+	return filepath.Join(append([]string{resolvedAncestor}, remainder...)...), nil
+}
+
+// isWithinWorkspace reports whether target (an absolute, symlink-resolved path)
+// is located inside base (also absolute and clean).
+func isWithinWorkspace(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return false
+	}
+	if rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }

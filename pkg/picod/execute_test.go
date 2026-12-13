@@ -280,8 +280,14 @@ func TestExecuteHandler_WorkingDirectory_SymlinkEscape(t *testing.T) {
 
 	server.ExecuteHandler(c)
 
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	assert.Contains(t, w.Body.String(), "Failed to create working directory")
+	// sanitizePath rejects the symlinked parent before mkdir is attempted, so the
+	// request fails early instead of reaching mkdirSafe.
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "escapes workspace jail")
+
+	// The working directory must not be created outside the workspace.
+	_, statErr := os.Stat(filepath.Join(outsideDir, "newdir"))
+	assert.True(t, os.IsNotExist(statErr), "working directory must not be created outside workspace")
 }
 
 func TestExecuteHandler_DefaultsToWorkspace(t *testing.T) {

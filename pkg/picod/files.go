@@ -447,16 +447,7 @@ func (s *Server) sanitizePath(p string) (string, error) {
 		return "", fmt.Errorf("workspace directory not initialized")
 	}
 
-	resolvedWorkspace, err := filepath.EvalSymlinks(s.workspaceDir)
-	if err != nil {
-		if abs, err2 := filepath.Abs(s.workspaceDir); err2 == nil {
-			resolvedWorkspace = abs
-		} else {
-			resolvedWorkspace = filepath.Clean(s.workspaceDir)
-		}
-	}
-	// Ensure base workspace path is clean and absolute for reliable comparison with filepath.Rel
-	resolvedWorkspace = filepath.Clean(resolvedWorkspace)
+	resolvedWorkspace := resolveWorkspace(s.workspaceDir)
 
 	// Clean the input path; if it's absolute, treat it as relative to the workspace root.
 	cleanPath := filepath.Clean(p)
@@ -465,48 +456,52 @@ func (s *Server) sanitizePath(p string) (string, error) {
 	}
 
 	// Construct the full absolute path candidate within the workspace.
-	// filepath.Join handles cases like "a/../b", but we also need to filepath.Clean it afterwards
-	// to normalize any ".." components that might be introduced by `Join` if `cleanPath` itself
-	// contained them.
-	fullPathCandidate := filepath.Join(resolvedWorkspace, cleanPath)
-	fullPathCandidate = filepath.Clean(fullPathCandidate)
+	fullPathCandidate := filepath.Clean(filepath.Join(resolvedWorkspace, cleanPath))
 
-	// Robustly check if fullPathCandidate is truly within resolvedWorkspace using filepath.Rel.
-	// filepath.Rel returns a path relative to base, or an error if target cannot be made relative to base.
-	relPath, relErr := filepath.Rel(resolvedWorkspace, fullPathCandidate)
-	if relErr != nil {
-		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail (rel error: %w)", p, relErr)
-	}
-	// Also explicitly check for ".." at the start of the relative path, which indicates traversal outside the workspace,
-	// or if the path is ".." itself, both implying an escape.
-	if strings.HasPrefix(relPath, ".."+string(os.PathSeparator)) || relPath == ".." {
-		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail (relative path traversal: %s)", p, relPath)
+	// Reject lexical traversal before touching the filesystem.
+	if !isWithinWorkspace(resolvedWorkspace, fullPathCandidate) {
+		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail", p)
 	}
 
-	// At this point, fullPathCandidate is proven to be within resolvedWorkspace or is resolvedWorkspace itself.
 	// Attempt to resolve symlinks for the final path. If the resolution leads outside the workspace,
 	// it indicates a symlink attack.
-	if resolvedFinalPath, err := filepath.EvalSymlinks(fullPathCandidate); err == nil {
+	resolvedFinalPath, err := filepath.EvalSymlinks(fullPathCandidate)
+	if err == nil {
 		if !isWithinWorkspace(resolvedWorkspace, resolvedFinalPath) {
 			return "", fmt.Errorf("access denied: resolved path '%s' (from '%s') escapes workspace jail via symlink", resolvedFinalPath, p)
 		}
 		return resolvedFinalPath, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	}
+	if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("access denied: failed to resolve path '%s': %w", p, err)
 	}
 
-	// The final path does not exist (e.g., a new file/directory is being created).
-	// Resolve the deepest existing ancestor and rebuild the path from it, so that a
-	// symlinked parent cannot redirect a later MkdirAll/WriteFile outside the
-	// workspace.  Checking only the lexical path is insufficient because
-	// filepath.Join does not follow symlinks.
-	existing := fullPathCandidate
+	return resolveNonExistentPath(resolvedWorkspace, fullPathCandidate, p)
+}
+
+// resolveWorkspace returns an absolute, cleaned workspace path, resolving symlinks when possible.
+func resolveWorkspace(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(resolved)
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(dir)
+}
+
+// resolveNonExistentPath validates the deepest existing ancestor of candidate and
+// rebuilds the path from it, so a symlinked parent cannot redirect a later
+// MkdirAll/WriteFile outside the workspace.  Checking only the lexical path is
+// insufficient because filepath.Join does not follow symlinks.
+func resolveNonExistentPath(workspace, candidate, original string) (string, error) {
+	existing := candidate
 	var remainder []string
 	for {
-		if _, statErr := os.Lstat(existing); statErr == nil {
+		if _, err := os.Lstat(existing); err == nil {
 			break
-		} else if !errors.Is(statErr, os.ErrNotExist) {
-			return "", fmt.Errorf("access denied: failed to inspect path '%s': %w", p, statErr)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("access denied: failed to inspect path '%s': %w", original, err)
 		}
 		parent := filepath.Dir(existing)
 		if parent == existing {
@@ -518,10 +513,10 @@ func (s *Server) sanitizePath(p string) (string, error) {
 
 	resolvedAncestor, err := filepath.EvalSymlinks(existing)
 	if err != nil {
-		return "", fmt.Errorf("access denied: failed to resolve path '%s': %w", p, err)
+		return "", fmt.Errorf("access denied: failed to resolve path '%s': %w", original, err)
 	}
-	if !isWithinWorkspace(resolvedWorkspace, resolvedAncestor) {
-		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail via symlink", p)
+	if !isWithinWorkspace(workspace, resolvedAncestor) {
+		return "", fmt.Errorf("access denied: path '%s' escapes workspace jail via symlink", original)
 	}
 	if len(remainder) == 0 {
 		return resolvedAncestor, nil

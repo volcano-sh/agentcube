@@ -477,10 +477,7 @@ def status(
         if status_info.get("note"):
             table.add_row("Note", status_info["note"])
 
-        # Add the AgentRuntime namespace if available
-        if "k8s_deployment" in status_info:
-            k8s_info = status_info["k8s_deployment"]
-            table.add_row("Namespace", k8s_info.get("namespace", "N/A"))
+        table.add_row("Namespace", status_info["k8s_deployment"]["namespace"])
 
         console.print(table)
 

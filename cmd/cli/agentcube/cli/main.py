@@ -477,24 +477,10 @@ def status(
         if status_info.get("note"):
             table.add_row("Note", status_info["note"])
 
-        # Add K8s-specific information if available
+        # Add the AgentRuntime namespace if available
         if "k8s_deployment" in status_info:
             k8s_info = status_info["k8s_deployment"]
             table.add_row("Namespace", k8s_info.get("namespace", "N/A"))
-
-            if "replicas" in k8s_info:
-                replicas = k8s_info["replicas"]
-                table.add_row(
-                    "Replicas",
-                    f"{replicas.get('ready', 0)}/{replicas.get('desired', 0)}"
-                )
-
-            if "pods" in k8s_info:
-                pods_status = ", ".join([
-                    f"{pod['name']}: {pod['phase']}"
-                    for pod in k8s_info["pods"][:3]  # Show first 3 pods
-                ])
-                table.add_row("Pods", pods_status)
 
         console.print(table)
 

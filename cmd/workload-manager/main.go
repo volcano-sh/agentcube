@@ -102,12 +102,17 @@ func main() {
 		Scheme: mgr.GetScheme(),
 	}
 
+	sandboxClaimReconciler := &workloadmanager.SandboxClaimReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}
+
 	codeInterpreterReconciler := &workloadmanager.CodeInterpreterReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}
 
-	if err := setupControllers(mgr, sandboxReconciler, codeInterpreterReconciler); err != nil {
+	if err := setupControllers(mgr, sandboxReconciler, sandboxClaimReconciler, codeInterpreterReconciler); err != nil {
 		fmt.Fprintf(os.Stderr, "unable to setup controllers: %v\n", err)
 		os.Exit(1)
 	}
@@ -124,7 +129,7 @@ func main() {
 	}
 
 	// Create and initialize API server
-	server, err := workloadmanager.NewServer(config, sandboxReconciler)
+	server, err := workloadmanager.NewServer(config, sandboxReconciler, sandboxClaimReconciler)
 	if err != nil {
 		klog.Fatalf("Failed to create API server: %v", err)
 	}
@@ -184,12 +189,19 @@ func main() {
 	klog.Info("Server stopped")
 }
 
-func setupControllers(mgr ctrl.Manager, sandboxReconciler *workloadmanager.SandboxReconciler, codeInterpreterReconciler *workloadmanager.CodeInterpreterReconciler) error {
+func setupControllers(mgr ctrl.Manager, sandboxReconciler *workloadmanager.SandboxReconciler, sandboxClaimReconciler *workloadmanager.SandboxClaimReconciler, codeInterpreterReconciler *workloadmanager.CodeInterpreterReconciler) error {
 	// Setup Sandbox controller
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(&sandboxv1beta1.Sandbox{}).
 		Complete(sandboxReconciler); err != nil {
 		return fmt.Errorf("unable to create sandbox controller: %w", err)
+	}
+
+	// Setup SandboxClaim controller
+	if err := ctrl.NewControllerManagedBy(mgr).
+		For(&extensionsv1beta1.SandboxClaim{}).
+		Complete(sandboxClaimReconciler); err != nil {
+		return fmt.Errorf("unable to create sandbox claim controller: %w", err)
 	}
 
 	// Setup CodeInterpreter controller.

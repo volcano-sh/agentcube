@@ -22,11 +22,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,12 +37,9 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
-	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	extensionsv1beta1 "sigs.k8s.io/agent-sandbox/extensions/api/v1beta1"
@@ -268,6 +263,7 @@ func TestServerCreateSandbox(t *testing.T) {
 		return nil
 	})
 	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, _, _, _ string) (string, error) {
+		require.False(t, cur.sandboxClaim, "claim-backed creation must read the pod IP from the claim status")
 		if cur.podIPErr != nil {
 			return "", cur.podIPErr
 		}
@@ -276,18 +272,6 @@ func TestServerCreateSandbox(t *testing.T) {
 	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForSandboxEntryPointsReady", func(_ *Server, _ context.Context, _ string, _ *sandboxEntry) error {
 		return cur.readyErr
 	})
-	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForCreatedSandbox", func(_ *Server, _ context.Context, _ dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, _ *extensionsv1beta1.SandboxClaim, resultChan <-chan SandboxStatusUpdate) (*sandboxv1beta1.Sandbox, error) {
-		if resultChan == nil {
-			return readySandbox(), nil
-		}
-		select {
-		case result := <-resultChan:
-			return result.Sandbox, nil
-		default:
-			return sandbox, nil
-		}
-	})
-
 	for i := range tests {
 		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
@@ -310,11 +294,18 @@ func TestServerCreateSandbox(t *testing.T) {
 			}
 
 			claim := (*extensionsv1beta1.SandboxClaim)(nil)
+			claimResultChan := make(chan SandboxClaimStatusUpdate, 1)
+			expectSandboxID := string(sb.UID)
 			if tt.sandboxClaim {
 				claim = &extensionsv1beta1.SandboxClaim{ObjectMeta: metav1.ObjectMeta{Name: sb.Name, Namespace: sb.Namespace}}
+				readyClaim := readySandboxClaim(claim.Name, claim.Namespace, "10.0.0.9")
+				expectSandboxID = string(readyClaim.UID)
+				if tt.sendResult {
+					claimResultChan <- SandboxClaimStatusUpdate{SandboxClaim: readyClaim}
+				}
 			}
 
-			resp, err := server.createSandbox(context.Background(), nil, sb, claim, makeEntry(), resultChan)
+			resp, err := server.createSandbox(context.Background(), nil, sb, claim, makeEntry(), resultChan, claimResultChan)
 
 			require.Equal(t, tt.expectCreateCalls, createCalls, "createSandbox call count")
 			require.Equal(t, tt.expectClaimCalls, claimCalls, "createSandboxClaim call count")
@@ -336,7 +327,7 @@ func TestServerCreateSandbox(t *testing.T) {
 			require.NotNil(t, resp)
 			require.Equal(t, "sess-1", resp.SessionID)
 			require.Equal(t, sb.Name, resp.SandboxName)
-			require.Equal(t, string(sb.UID), resp.SandboxID)
+			require.Equal(t, expectSandboxID, resp.SandboxID)
 			require.Len(t, resp.EntryPoints, 1)
 			require.Equal(t, "/api", resp.EntryPoints[0].Path)
 			require.Equal(t, "10.0.0.9:8080", resp.EntryPoints[0].Endpoint)
@@ -344,7 +335,7 @@ func TestServerCreateSandbox(t *testing.T) {
 	}
 }
 
-func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing.T) {
+func TestServerCreateSandboxClaimUsesClaimStatus(t *testing.T) {
 	claim := &extensionsv1beta1.SandboxClaim{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "extensions.agents.x-k8s.io/v1beta1",
@@ -354,58 +345,18 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 			Name:      "ci-claim",
 			Namespace: "ns-1",
 		},
-		Status: extensionsv1beta1.SandboxClaimStatus{
-			SandboxStatus: extensionsv1beta1.SandboxStatus{
-				Name: "warm-pool-sandbox-abc",
-			},
-		},
-	}
-	claimObj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(claim)
-	require.NoError(t, err)
-	claimUnstructured := &unstructured.Unstructured{Object: claimObj}
-
-	adoptedSandboxUnstructured := &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			"apiVersion": "agents.x-k8s.io/v1beta1",
-			"kind":       types.SandboxKind,
-			"metadata": map[string]interface{}{
-				"name":              "warm-pool-sandbox-abc",
-				"namespace":         "ns-1",
-				"uid":               "adopted-uid",
-				"creationTimestamp": metav1.Now().Format(time.RFC3339),
-				"annotations": map[string]interface{}{
-					sandboxv1beta1.SandboxPodNameAnnotation: "warm-pool-pod-abc", //nolint:staticcheck // Exercise legacy warm-pool Pod-name handling.
-				},
-			},
-			"status": map[string]interface{}{
-				"conditions": []interface{}{
-					map[string]interface{}{
-						"type":   string(sandboxv1beta1.SandboxConditionReady),
-						"status": string(metav1.ConditionTrue),
-					},
-				},
-			},
-		},
 	}
 
+	// Any read through the caller's client means the claim status was not enough.
 	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	dynamicClient.PrependReactor("get", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		getAction, ok := action.(k8stesting.GetAction)
-		require.True(t, ok)
-		switch {
-		case action.GetResource() == SandboxClaimGVR && getAction.GetName() == "ci-claim":
-			return true, claimUnstructured.DeepCopy(), nil
-		case action.GetResource() == SandboxGVR && getAction.GetName() == "warm-pool-sandbox-abc":
-			return true, adoptedSandboxUnstructured.DeepCopy(), nil
-		default:
-			return false, nil, nil
-		}
+		t.Errorf("unexpected get of %s", action.GetResource().Resource)
+		return true, nil, errors.New("unexpected get")
 	})
 
 	storeInst := &recordingStore{}
 	server := &Server{k8sClient: &K8sClient{}, storeClient: storeInst}
 
-	var gotNamespace, gotSandboxName, gotPodName string
 	patches := gomonkey.NewPatches()
 	defer patches.Reset()
 
@@ -415,13 +366,13 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 	patches.ApplyFunc(deleteSandboxClaim, func(_ context.Context, _ dynamic.Interface, _, _ string) error {
 		return nil
 	})
-	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, namespace, sandboxName, podName string) (string, error) {
-		gotNamespace = namespace
-		gotSandboxName = sandboxName
-		gotPodName = podName
-		return "10.0.0.10", nil
+	patches.ApplyMethod(reflect.TypeOf((*K8sClient)(nil)), "GetSandboxPodIP", func(_ *K8sClient, _ context.Context, _, _, _ string) (string, error) {
+		t.Error("GetSandboxPodIP must not be called for claim-backed sandboxes")
+		return "", errors.New("unexpected pod lookup")
 	})
-	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForSandboxEntryPointsReady", func(_ *Server, _ context.Context, _ string, _ *sandboxEntry) error {
+	var probedIP string
+	patches.ApplyPrivateMethod(reflect.TypeOf(server), "waitForSandboxEntryPointsReady", func(_ *Server, _ context.Context, podIP string, _ *sandboxEntry) error {
+		probedIP = podIP
 		return nil
 	})
 
@@ -431,26 +382,25 @@ func TestServerCreateSandboxClaimUsesAdoptedSandboxButStoresClaimName(t *testing
 			Namespace: claim.Namespace,
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+	claimResultChan := make(chan SandboxClaimStatusUpdate, 1)
+	claimResultChan <- SandboxClaimStatusUpdate{SandboxClaim: readySandboxClaim(claim.Name, claim.Namespace, "10.0.0.10", "fd00::10")}
 
 	entry := makeEntry()
 	entry.Kind = types.SandboxClaimsKind
-	resp, err := server.createSandbox(ctx, dynamicClient, templateSandbox, claim, entry, nil)
+	resp, err := server.createSandbox(context.Background(), dynamicClient, templateSandbox, claim, entry, nil, claimResultChan)
 
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	require.Equal(t, "ci-claim", resp.SandboxName)
-	require.Equal(t, "adopted-uid", resp.SandboxID)
-	require.Equal(t, "ns-1", gotNamespace)
-	require.Equal(t, "warm-pool-sandbox-abc", gotSandboxName)
-	require.Equal(t, "warm-pool-pod-abc", gotPodName)
+	require.Equal(t, "claim-uid", resp.SandboxID)
+	require.Equal(t, "10.0.0.10", probedIP)
 
 	require.NotNil(t, storeInst.lastUpdated)
 	require.Equal(t, types.SandboxClaimsKind, storeInst.lastUpdated.Kind)
 	require.Equal(t, "ci-claim", storeInst.lastUpdated.Name)
 	require.Equal(t, "ns-1", storeInst.lastUpdated.SandboxNamespace)
-	require.Equal(t, "adopted-uid", storeInst.lastUpdated.SandboxID)
+	require.Equal(t, "claim-uid", storeInst.lastUpdated.SandboxID)
+	require.Equal(t, sandboxStatusReady, storeInst.lastUpdated.Status)
 	require.Equal(t, "10.0.0.10:8080", storeInst.lastUpdated.EntryPoints[0].Endpoint)
 }
 
@@ -475,268 +425,40 @@ func TestWaitForDirectSandboxReadyWatcherFailures(t *testing.T) {
 	require.ErrorIs(t, err, errSandboxReadyWatcherMissingSandbox)
 }
 
-func TestWaitForClaimSandboxReadyReturnsForbidden(t *testing.T) {
-	claim := &extensionsv1beta1.SandboxClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-	}
-	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	getCalls := 0
-	dynamicClient.PrependReactor("get", "sandboxclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		getCalls++
-		return true, nil, apierrors.NewForbidden(
-			schema.GroupResource{Group: SandboxClaimGVR.Group, Resource: SandboxClaimGVR.Resource},
-			claim.Name,
-			errors.New("access denied"),
-		)
-	})
+func TestWaitForClaimSandboxReadyWatcherFailures(t *testing.T) {
+	server := &Server{}
+	claim := &extensionsv1beta1.SandboxClaim{ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"}}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+	readyClaim, err := server.waitForClaimSandboxReady(context.Background(), claim, nil)
+	require.Nil(t, readyClaim)
+	require.ErrorIs(t, err, errSandboxReadyWatcherNotRegistered)
 
-	createdSandbox, err := (&Server{}).waitForClaimSandboxReady(ctx, dynamicClient, claim)
+	closedResultChan := make(chan SandboxClaimStatusUpdate)
+	close(closedResultChan)
+	readyClaim, err = server.waitForClaimSandboxReady(context.Background(), claim, closedResultChan)
+	require.Nil(t, readyClaim)
+	require.ErrorIs(t, err, errSandboxReadyWatcherClosed)
 
-	require.Nil(t, createdSandbox)
-	require.Error(t, err)
-	require.True(t, apierrors.IsInternalError(err), "expected permanent read error to fail immediately, got %v", err)
-	require.NotErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, 1, getCalls)
-}
+	emptyResultChan := make(chan SandboxClaimStatusUpdate, 1)
+	emptyResultChan <- SandboxClaimStatusUpdate{}
+	readyClaim, err = server.waitForClaimSandboxReady(context.Background(), claim, emptyResultChan)
+	require.Nil(t, readyClaim)
+	require.ErrorIs(t, err, errSandboxReadyWatcherMissingSandbox)
 
-func TestWaitForClaimSandboxReadyReturnsSandboxForbidden(t *testing.T) {
-	claim := &extensionsv1beta1.SandboxClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-		Status: extensionsv1beta1.SandboxClaimStatus{
-			SandboxStatus: extensionsv1beta1.SandboxStatus{Name: "adopted-sandbox"},
-		},
-	}
-	claimObject, err := runtime.DefaultUnstructuredConverter.ToUnstructured(claim)
-	require.NoError(t, err)
-
-	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	claimGetCalls := 0
-	sandboxGetCalls := 0
-	dynamicClient.PrependReactor("get", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		switch action.GetResource() {
-		case SandboxClaimGVR:
-			claimGetCalls++
-			return true, &unstructured.Unstructured{Object: claimObject}, nil
-		case SandboxGVR:
-			sandboxGetCalls++
-			return true, nil, apierrors.NewForbidden(
-				schema.GroupResource{Group: SandboxGVR.Group, Resource: SandboxGVR.Resource},
-				"adopted-sandbox",
-				errors.New("access denied"),
-			)
-		default:
-			return false, nil, nil
-		}
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	createdSandbox, err := (&Server{}).waitForClaimSandboxReady(ctx, dynamicClient, claim)
-
-	require.Nil(t, createdSandbox)
-	require.True(t, apierrors.IsInternalError(err), "expected permanent read error to fail immediately, got %v", err)
-	require.NotErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, 1, claimGetCalls)
-	require.Equal(t, 1, sandboxGetCalls)
-}
-
-func TestWaitForClaimSandboxReadyReturnsConversionError(t *testing.T) {
-	claim := &extensionsv1beta1.SandboxClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-	}
-	malformedClaim := &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "extensions.agents.x-k8s.io/v1beta1",
-		"kind":       "SandboxClaim",
-		"metadata": map[string]interface{}{
-			"name":      claim.Name,
-			"namespace": claim.Namespace,
-		},
-		"status": map[string]interface{}{
-			"sandbox": map[string]interface{}{"name": int64(1)},
-		},
-	}}
-	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	getCalls := 0
-	dynamicClient.PrependReactor("get", "sandboxclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		getCalls++
-		return true, malformedClaim.DeepCopy(), nil
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	createdSandbox, err := (&Server{}).waitForClaimSandboxReady(ctx, dynamicClient, claim)
-
-	require.Nil(t, createdSandbox)
-	require.True(t, apierrors.IsInternalError(err), "expected conversion error to fail immediately, got %v", err)
-	require.NotErrorIs(t, err, context.DeadlineExceeded)
-	require.Equal(t, 1, getCalls)
-}
-
-func TestWaitForClaimSandboxReadyCancelsInFlightGet(t *testing.T) {
-	tests := []struct {
-		name          string
-		parentTimeout time.Duration
-		waitTimeout   time.Duration
-		blockSandbox  bool
-		cancelParent  bool
-		wantErr       error
-	}{
-		{
-			name:          "internal readiness deadline",
-			parentTimeout: 2 * time.Second,
-			waitTimeout:   250 * time.Millisecond,
-			wantErr:       errSandboxCreationTimeout,
-		},
-		{
-			name:          "internal readiness deadline during sandbox read",
-			parentTimeout: 2 * time.Second,
-			waitTimeout:   250 * time.Millisecond,
-			blockSandbox:  true,
-			wantErr:       errSandboxCreationTimeout,
-		},
-		{
-			name:          "parent deadline",
-			parentTimeout: 250 * time.Millisecond,
-			waitTimeout:   2 * time.Second,
-			wantErr:       context.DeadlineExceeded,
-		},
-		{
-			name:          "parent cancellation",
-			parentTimeout: 2 * time.Second,
-			waitTimeout:   2 * time.Second,
-			cancelParent:  true,
-			wantErr:       context.Canceled,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			requestCanceled := make(chan struct{})
-			ctx, cancel := context.WithTimeout(context.Background(), tt.parentTimeout)
-			defer cancel()
-			apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tt.blockSandbox && strings.Contains(r.URL.Path, "/sandboxclaims/") {
-					w.Header().Set("Content-Type", "application/json")
-					_ = json.NewEncoder(w).Encode(&extensionsv1beta1.SandboxClaim{
-						TypeMeta: metav1.TypeMeta{
-							APIVersion: SandboxClaimGVR.Group + "/" + SandboxClaimGVR.Version,
-							Kind:       "SandboxClaim",
-						},
-						ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-						Status: extensionsv1beta1.SandboxClaimStatus{
-							SandboxStatus: extensionsv1beta1.SandboxStatus{Name: "sandbox-1"},
-						},
-					})
-					return
-				}
-				if tt.cancelParent {
-					cancel()
-				}
-				<-r.Context().Done()
-				close(requestCanceled)
-			}))
-			defer apiServer.Close()
-
-			dynamicClient, err := dynamic.NewForConfig(&rest.Config{Host: apiServer.URL})
-			require.NoError(t, err)
-
-			claim := &extensionsv1beta1.SandboxClaim{
-				ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-			}
-
-			createdSandbox, err := (&Server{}).waitForClaimSandboxReadyWithTimeout(ctx, dynamicClient, claim, tt.waitTimeout)
-
-			require.Nil(t, createdSandbox)
-			require.ErrorIs(t, err, tt.wantErr)
-			if errors.Is(tt.wantErr, errSandboxCreationTimeout) {
-				require.NoError(t, ctx.Err(), "internal deadline must expire before the parent context")
-				require.NotErrorIs(t, err, context.DeadlineExceeded)
-			} else {
-				require.NotErrorIs(t, err, errSandboxCreationTimeout)
-			}
-			select {
-			case <-requestCanceled:
-			case <-time.After(time.Second):
-				t.Fatal("Kubernetes GET was not canceled")
-			}
-		})
-	}
-}
-
-func TestWaitForClaimSandboxReadyRejectsLateReadySandbox(t *testing.T) {
-	claim := &extensionsv1beta1.SandboxClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "ci-claim", Namespace: "ns-1"},
-		Status: extensionsv1beta1.SandboxClaimStatus{
-			SandboxStatus: extensionsv1beta1.SandboxStatus{Name: "sandbox-1"},
-		},
-	}
-	claimObject, err := runtime.DefaultUnstructuredConverter.ToUnstructured(claim)
-	require.NoError(t, err)
-	sandboxObject, err := runtime.DefaultUnstructuredConverter.ToUnstructured(readySandbox())
-	require.NoError(t, err)
-
-	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	dynamicClient.PrependReactor("get", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		switch action.GetResource() {
-		case SandboxClaimGVR:
-			return true, &unstructured.Unstructured{Object: claimObject}, nil
-		case SandboxGVR:
-			// The fake deliberately ignores cancellation to verify the post-GET deadline check.
-			time.Sleep(100 * time.Millisecond)
-			return true, &unstructured.Unstructured{Object: sandboxObject}, nil
-		default:
-			return false, nil, nil
-		}
-	})
-
-	createdSandbox, err := (&Server{}).waitForClaimSandboxReadyWithTimeout(
-		context.Background(), dynamicClient, claim, 20*time.Millisecond,
-	)
-
-	require.Nil(t, createdSandbox)
-	require.ErrorIs(t, err, errSandboxCreationTimeout)
-}
-
-func TestIsRetryableSandboxReadError(t *testing.T) {
-	resource := schema.GroupResource{Group: SandboxClaimGVR.Group, Resource: SandboxClaimGVR.Resource}
-	tests := []struct {
-		name      string
-		err       error
-		retryable bool
-	}{
-		{name: "not found", err: apierrors.NewNotFound(resource, "claim"), retryable: true},
-		{name: "wrapped not found", err: fmt.Errorf("get claim: %w", apierrors.NewNotFound(resource, "claim")), retryable: true},
-		{name: "timeout", err: apierrors.NewTimeoutError("timeout", 1), retryable: true},
-		{name: "server timeout", err: apierrors.NewServerTimeout(resource, "get", 1), retryable: true},
-		{name: "too many requests", err: apierrors.NewTooManyRequests("busy", 1), retryable: true},
-		{name: "service unavailable", err: apierrors.NewServiceUnavailable("unavailable"), retryable: true},
-		{name: "internal server error", err: apierrors.NewInternalError(errors.New("server failed")), retryable: true},
-		{name: "wrapped unexpected EOF", err: fmt.Errorf("get claim: %w", fmt.Errorf("read response: %w", io.ErrUnexpectedEOF)), retryable: true},
-		{name: "forbidden", err: apierrors.NewForbidden(resource, "claim", errors.New("denied")), retryable: false},
-		{name: "wrapped forbidden", err: fmt.Errorf("get claim: %w", apierrors.NewForbidden(resource, "claim", errors.New("denied"))), retryable: false},
-		{name: "unauthorized", err: apierrors.NewUnauthorized("unauthorized"), retryable: false},
-		{name: "conversion error", err: errors.New("cannot convert object"), retryable: false},
-		{name: "context deadline", err: context.DeadlineExceeded, retryable: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.retryable, isRetryableSandboxReadError(tt.err))
-		})
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	readyClaim, err = server.waitForClaimSandboxReady(ctx, claim, make(chan SandboxClaimStatusUpdate))
+	require.Nil(t, readyClaim)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func newFakeServer() *Server {
 	return &Server{
-		config:            &Config{SandboxReadyProbeTimeout: 5 * time.Millisecond, SandboxReadyProbeInterval: time.Millisecond},
-		k8sClient:         &K8sClient{},
-		sandboxController: &SandboxReconciler{},
-		storeClient:       &fakeStore{},
+		config:                 &Config{SandboxReadyProbeTimeout: 5 * time.Millisecond, SandboxReadyProbeInterval: time.Millisecond},
+		k8sClient:              &K8sClient{},
+		sandboxController:      &SandboxReconciler{},
+		sandboxClaimController: &SandboxClaimReconciler{},
+		storeClient:            &fakeStore{},
 	}
 }
 
@@ -907,7 +629,7 @@ func TestHandleSandboxCreate(t *testing.T) {
 			})
 
 			createCalls := 0
-			patches.ApplyPrivateMethod(reflect.TypeOf(fakeServer), "createSandbox", func(_ *Server, _ context.Context, _ dynamic.Interface, _ *sandboxv1beta1.Sandbox, _ *extensionsv1beta1.SandboxClaim, _ *sandboxEntry, _ <-chan SandboxStatusUpdate) (*types.CreateSandboxResponse, error) {
+			patches.ApplyPrivateMethod(reflect.TypeOf(fakeServer), "createSandbox", func(_ *Server, _ context.Context, _ dynamic.Interface, _ *sandboxv1beta1.Sandbox, _ *extensionsv1beta1.SandboxClaim, _ *sandboxEntry, _ <-chan SandboxStatusUpdate, _ <-chan SandboxClaimStatusUpdate) (*types.CreateSandboxResponse, error) {
 				createCalls++
 				if tc.createErr != nil {
 					return nil, tc.createErr

@@ -66,12 +66,12 @@ All sandbox endpoints require `X-API-Key` (scoped to `(ownerId, namespace)` via 
 
 | Endpoint | Status | Backend | Behavior |
 | :--- | :--- | :--- | :--- |
-| `POST /v2/sandboxes` (and `/sandboxes`) | `201` | WM `POST /v1/code-interpreter` + Pod `:49983/init` | Create sandbox (default `300s` TTL) and initialize `envVars`/token; roll back via WM `DELETE` on `/init` failure. |
-| `GET /v2/sandboxes` (and `/sandboxes`) | `200` | Store `ListActiveSandboxes` | List active E2B sandboxes with `metadata`/`state` filters and cursor pagination (`X-Next-Token`). |
+| `POST /v2/sandboxes` | `201` | WM `POST /v1/code-interpreter` + Pod `:49983/init` | Create sandbox (default `300s` TTL) and initialize `envVars`/token; roll back via WM `DELETE` on `/init` failure. |
+| `GET /v2/sandboxes` | `200` | Store `ListActiveSandboxes` | List active E2B sandboxes with `metadata`/`state` filters and cursor pagination (`X-Next-Token`). |
 | `GET /sandboxes/{id}` | `200` | Store `GetSandboxBySessionID` | Return sandbox details for the owner (`404` otherwise). |
 | `DELETE /sandboxes/{id}` | `204` | WM `DELETE .../sessions/{id}` | Delete the underlying `Sandbox`/`SandboxClaim` and Store entry. |
 | `POST /sandboxes/{id}/timeout` | `204` | WM `PATCH .../ttl` (`mode: set`) | Reset `ExpiresAt` to `now + timeout` (capped by `MaxSessionDuration`). |
-| `POST /v2/sandboxes/{id}/connect` (and `/sandboxes/{id}/connect`) | `200` | WM `PATCH .../ttl` (`mode: extend`) | Extend `ExpiresAt` to `max(current, now + timeout)` (default `300s`) and return connection info. |
+| `POST /v2/sandboxes/{id}/connect` | `200` | WM `PATCH .../ttl` (`mode: extend`) | Extend `ExpiresAt` to `max(current, now + timeout)` (default `300s`) and return connection info. |
 | `GET /health` | `200` | Router | Control-plane liveness check (no auth). |
 
 Unsupported endpoints (Template APIs, `pause`/`resume`/`fork`, snapshots) and unsupported create policies (`autoPause`, egress rules, `volumeMounts`) return `501 Not Implemented`.

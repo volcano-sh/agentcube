@@ -40,7 +40,7 @@ func main() {
 		debug                 = flag.Bool("debug", false, "Enable debug mode")
 		maxConcurrentRequests = flag.Int("max-concurrent-requests", 1000, "Maximum number of concurrent requests that a router server can handle (0 = unlimited)")
 
-		// Sandbox connect behaviour. With 0 retries the proxy's own dial is the only connect attempt.
+		// Sandbox connect behavior. With 0 retries the proxy's own dial is the only connect attempt.
 		initialConnectRetryCount    = flag.Int("initial-connect-retry-count", 0, "Times to retry connecting to a sandbox that refuses connections before proxying (0 = no retries)")
 		initialConnectRetryInterval = flag.Duration("initial-connect-retry-interval", 200*time.Millisecond, "Delay between sandbox connect retries, also used as the sandbox dial timeout")
 

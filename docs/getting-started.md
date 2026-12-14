@@ -163,6 +163,11 @@ spec:
   maxSessionDuration: "8h"
 ```
 
+The example uses the official PicoD image. If you set `spec.template.image`
+to a custom image, keep PicoD running inside that image so the Python SDK can
+execute commands and manage files. Set `spec.ports` to match the port where
+PicoD listens.
+
 Verify the CodeInterpreter is created:
 
 ```bash

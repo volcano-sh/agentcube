@@ -4,7 +4,14 @@ AgentCube allows you to run custom agent runtimes by providing your own containe
 
 ## 1. The Code Interpreter Daemon (PicoD)
 
-CodeInterpreter sandboxes use PicoD to handle command execution and file management. You have two options:
+The Python SDK sends command execution and file requests to PicoD inside a
+`CodeInterpreter` sandbox. If you customize the image, keep PicoD as the
+container entrypoint and configure the runtime port in `spec.ports` to match
+its listener. PicoD serves `/api/execute` for commands, `/api/files` for file
+operations, and `/health` for health checks.
+
+You can extend the official image or include the PicoD binary in your own
+image.
 
 ### Option A: Use the AgentCube Base Image (Recommended)
 
@@ -31,9 +38,28 @@ COPY --from=ghcr.io/volcano-sh/picod:latest /usr/local/bin/picod /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/picod"]
 ```
 
+### Configure the CodeInterpreter image
+
+Set `spec.template.image` on the `CodeInterpreter` resource to the image you
+built. For example, if PicoD listens on port 8080:
+
+```yaml
+apiVersion: runtime.agentcube.volcano.sh/v1alpha1
+kind: CodeInterpreter
+metadata:
+  name: my-interpreter
+spec:
+  ports:
+    - pathPrefix: "/"
+      port: 8080
+      protocol: HTTP
+  template:
+    image: my-registry/my-code-interpreter:latest
+```
+
 ## 2. Configuration via AgentRuntime
 
-Once your image is built and pushed to a registry, you can define it using the `AgentRuntime` CRD:
+For a custom agent service, configure its image in the `AgentRuntime` pod template:
 
 ```yaml
 apiVersion: runtime.agentcube.volcano.sh/v1alpha1

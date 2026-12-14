@@ -239,9 +239,9 @@ func (s *Server) waitForUpstreamReachable(ctx context.Context, targetURL *url.UR
 		}
 	}
 
-	// Without retries the preflight is one more connect to the sandbox that
-	// the proxy repeats right after. The proxy transport has the same dial
-	// timeout (see NewServer), so it reports the same errors.
+	// With no retries the first attempt is the proxy's own connect, which has
+	// the same dial timeout (see NewServer) and reports the same errors, so a
+	// separate preflight dial would only connect twice.
 	if retryCount == 0 {
 		return nil
 	}

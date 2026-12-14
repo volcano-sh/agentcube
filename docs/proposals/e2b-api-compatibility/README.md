@@ -7,7 +7,7 @@ reviewers:
 approvers:
   - TBD
 creation-date: 2026-11-23
-last-updated: 2026-11-30
+last-updated: 2026-12-14
 status: draft
 tracking-issue: "https://github.com/volcano-sh/agentcube/issues/257"
 ---
@@ -60,10 +60,31 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 ### Supported API Surface
 
-| Layer | Endpoints | Notes |
-| :--- | :--- | :--- |
-| **Sandboxes** | `POST /v2/sandboxes` (and `/sandboxes`), `GET /v2/sandboxes` (and `/sandboxes`), `GET /sandboxes/{id}`, `DELETE /sandboxes/{id}`, `POST /sandboxes/{id}/timeout`, `POST /v2/sandboxes/{id}/connect` (and `/sandboxes/{id}/connect`) | Scoped to `(ownerId, namespace)` from API key. Omitted `timeout` defaults to `300s`. `connect` only extends (`max(current, now + timeout)`); `/timeout` resets to `now + timeout`. Unsupported policies return `501`. |
-| **Data Plane** | `<port>-<sandboxID>.<E2B_DOMAIN>/*` | Proxies HTTP and WebSocket/ConnectRPC streams to `49983`, `49999`, and user ports. |
+#### Control Plane (`Host: api.<E2B_DOMAIN>`)
+
+All sandbox endpoints require `X-API-Key` (scoped to `(ownerId, namespace)` via `e2b-api-keys`).
+
+| Endpoint | Status | Backend | Behavior |
+| :--- | :--- | :--- | :--- |
+| `POST /v2/sandboxes` (and `/sandboxes`) | `201` | WM `POST /v1/code-interpreter` + Pod `:49983/init` | Create sandbox (default `300s` TTL) and initialize `envVars`/token; roll back via WM `DELETE` on `/init` failure. |
+| `GET /v2/sandboxes` (and `/sandboxes`) | `200` | Store `ListActiveSandboxes` | List active E2B sandboxes with `metadata`/`state` filters and cursor pagination (`X-Next-Token`). |
+| `GET /sandboxes/{id}` | `200` | Store `GetSandboxBySessionID` | Return sandbox details for the owner (`404` otherwise). |
+| `DELETE /sandboxes/{id}` | `204` | WM `DELETE .../sessions/{id}` | Delete the underlying `Sandbox`/`SandboxClaim` and Store entry. |
+| `POST /sandboxes/{id}/timeout` | `204` | WM `PATCH .../ttl` (`mode: set`) | Reset `ExpiresAt` to `now + timeout` (capped by `MaxSessionDuration`). |
+| `POST /v2/sandboxes/{id}/connect` (and `/sandboxes/{id}/connect`) | `200` | WM `PATCH .../ttl` (`mode: extend`) | Extend `ExpiresAt` to `max(current, now + timeout)` (default `300s`) and return connection info. |
+| `GET /health` | `200` | Router | Control-plane liveness check (no auth). |
+
+Unsupported endpoints (Template APIs, `pause`/`resume`/`fork`, snapshots) and unsupported create policies (`autoPause`, egress rules, `volumeMounts`) return `501 Not Implemented`.
+
+#### Data Plane (`Host: <port>-<sandboxID>.<E2B_DOMAIN>`)
+
+Proxies streaming traffic directly to `http://<podIP>:<port>` for active E2B sessions, bypassing native OIDC, PicoD JWT injection, and the native concurrency semaphore, while refreshing `UpdateSessionLastActivity`.
+
+| Port | Target | Auth & Guards | Traffic |
+| :--- | :--- | :--- | :--- |
+| `:49983` | `envd` | `X-Access-Token` verified by `envd`; Router blocks internal control paths (`/init`, `/freeze`, etc.) with `403` | REST (`/files`, `/envs`, `/metrics`, `/health`) & ConnectRPC (`Filesystem`, `Process`) |
+| `:49999` | `code-interpreter` | `E2B-Traffic-Access-Token` verified by Router when public traffic is disabled | `/execute` (NDJSON stream), `/contexts`, `/health` |
+| `:<port>` | User services | `E2B-Traffic-Access-Token` verified by Router when public traffic is disabled | HTTP, SSE, and WebSocket (`sandbox.get_host(port)`) |
 
 ## Design Details
 

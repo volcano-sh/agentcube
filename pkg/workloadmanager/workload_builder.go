@@ -183,10 +183,9 @@ func buildSandboxObject(params *buildSandboxParams) *sandboxv1beta1.Sandbox {
 
 	// Allocate fresh maps for copied metadata so we never mutate informer-cached input.
 	// Annotations are only copied when params.podAnnotations is non-nil.
-	podLabels := make(map[string]string, len(params.podLabels)+2)
+	podLabels := make(map[string]string, len(params.podLabels)+1)
 	maps.Copy(podLabels, params.podLabels)
 	podLabels[SessionIdLabelKey] = params.sessionID
-	podLabels[SandboxNameLabelKey] = params.sandboxName
 
 	podAnnotations := make(map[string]string, len(params.podAnnotations))
 	maps.Copy(podAnnotations, params.podAnnotations)
@@ -248,8 +247,7 @@ func buildSandboxClaimObject(params *buildSandboxClaimParams) *extensionsv1beta1
 			Name:      params.name,
 			Namespace: params.namespace,
 			Labels: map[string]string{
-				SessionIdLabelKey:   params.sessionID,
-				SandboxNameLabelKey: params.name,
+				SessionIdLabelKey: params.sessionID,
 			},
 			Annotations: map[string]string{
 				IdleTimeoutAnnotationKey: idleTimeout.String(),

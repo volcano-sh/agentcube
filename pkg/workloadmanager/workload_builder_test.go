@@ -95,9 +95,6 @@ func TestBuildSandboxObject_DoesNotMutateCallerLabels(t *testing.T) {
 	if podLabels[SessionIdLabelKey] != "session-123" {
 		t.Errorf("expected pod label %s=session-123, got %q", SessionIdLabelKey, podLabels[SessionIdLabelKey])
 	}
-	if podLabels[SandboxNameLabelKey] != "sandbox-abc" {
-		t.Errorf("expected pod label %s=sandbox-abc, got %q", SandboxNameLabelKey, podLabels[SandboxNameLabelKey])
-	}
 
 	// Mutating the returned sandbox labels must not affect the caller's map.
 	podLabels["app"] = "mutated-app"
@@ -149,9 +146,6 @@ func TestBuildSandboxObject_NilLabels(t *testing.T) {
 	podLabels := sandbox.Spec.PodTemplate.ObjectMeta.Labels
 	if podLabels[SessionIdLabelKey] != "session-456" {
 		t.Errorf("expected %s=session-456, got %q", SessionIdLabelKey, podLabels[SessionIdLabelKey])
-	}
-	if podLabels[SandboxNameLabelKey] != "sandbox-xyz" {
-		t.Errorf("expected %s=sandbox-xyz, got %q", SandboxNameLabelKey, podLabels[SandboxNameLabelKey])
 	}
 }
 
@@ -316,16 +310,13 @@ func assertSandboxMetadata(t *testing.T, sandboxLabels map[string]string, sandbo
 	}
 }
 
-func assertAgentRuntimePodLabels(t *testing.T, podLabels map[string]string, sandboxName, sessionID string) {
+func assertAgentRuntimePodLabels(t *testing.T, podLabels map[string]string, sessionID string) {
 	t.Helper()
 	if podLabels["app"] != "my-agent" {
 		t.Errorf("expected pod label app=my-agent, got %q", podLabels["app"])
 	}
 	if podLabels[SessionIdLabelKey] != sessionID {
 		t.Errorf("expected session id label %q, got %q", sessionID, podLabels[SessionIdLabelKey])
-	}
-	if podLabels[SandboxNameLabelKey] != sandboxName {
-		t.Errorf("expected sandbox name label %q, got %q", sandboxName, podLabels[SandboxNameLabelKey])
 	}
 }
 
@@ -416,7 +407,6 @@ func TestBuildSandboxByAgentRuntime_NotFound(t *testing.T) {
 	ifm := &Informers{
 		AgentRuntimeLister:   agentRuntimeInformer.Lister(),
 		AgentRuntimeInformer: agentRuntimeInformer.Informer(),
-		informerFactory:      newFactory(),
 		cubeInformerFactory:  factory,
 	}
 
@@ -458,7 +448,6 @@ func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	ifm := &Informers{
 		AgentRuntimeLister:   agentRuntimeInformer.Lister(),
 		AgentRuntimeInformer: agentRuntimeInformer.Informer(),
-		informerFactory:      newFactory(),
 		cubeInformerFactory:  factory,
 	}
 
@@ -476,7 +465,7 @@ func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	}
 
 	assertSandboxMetadata(t, sandbox.Labels, sandbox.Name, sandbox.Namespace, testAgentRuntimeName+"-", testAgentRuntimeName, entry.SessionID)
-	assertAgentRuntimePodLabels(t, sandbox.Spec.PodTemplate.ObjectMeta.Labels, sandbox.Name, entry.SessionID)
+	assertAgentRuntimePodLabels(t, sandbox.Spec.PodTemplate.ObjectMeta.Labels, entry.SessionID)
 
 	// Validate TTL (MaxSessionDuration)
 	if sandbox.Spec.ShutdownTime == nil {
@@ -523,7 +512,6 @@ func TestBuildSandboxByAgentRuntime_DefaultTimeouts(t *testing.T) {
 	ifm := &Informers{
 		AgentRuntimeLister:   agentRuntimeInformer.Lister(),
 		AgentRuntimeInformer: agentRuntimeInformer.Informer(),
-		informerFactory:      newFactory(),
 		cubeInformerFactory:  factory,
 	}
 
@@ -534,7 +522,6 @@ func TestBuildSandboxByAgentRuntime_DefaultTimeouts(t *testing.T) {
 
 	assert.Equal(t, types.SandboxKind, entry.Kind)
 	assert.Equal(t, DefaultSandboxIdleTimeout, entry.IdleTimeout)
-	assert.Equal(t, sandbox.Name, sandbox.Spec.PodTemplate.ObjectMeta.Labels[SandboxNameLabelKey])
 }
 
 func TestBuildSandboxByAgentRuntime_CustomTimeouts(t *testing.T) {
@@ -566,7 +553,6 @@ func TestBuildSandboxByAgentRuntime_CustomTimeouts(t *testing.T) {
 	ifm := &Informers{
 		AgentRuntimeLister:   agentRuntimeInformer.Lister(),
 		AgentRuntimeInformer: agentRuntimeInformer.Informer(),
-		informerFactory:      newFactory(),
 		cubeInformerFactory:  factory,
 	}
 
@@ -587,7 +573,6 @@ func TestBuildSandboxByCodeInterpreter_NotFound(t *testing.T) {
 	ifm := &Informers{
 		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
 		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
-		informerFactory:         newFactory(),
 		cubeInformerFactory:     factory,
 	}
 
@@ -622,7 +607,6 @@ func TestBuildSandboxByCodeInterpreter_PicodAuthFailsWithoutKey(t *testing.T) {
 	ifm := &Informers{
 		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
 		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
-		informerFactory:         newFactory(),
 		cubeInformerFactory:     factory,
 	}
 
@@ -656,7 +640,6 @@ func TestBuildSandboxByCodeInterpreter_DefaultAuthFailsWithoutKey(t *testing.T) 
 	ifm := &Informers{
 		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
 		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
-		informerFactory:         newFactory(),
 		cubeInformerFactory:     factory,
 	}
 
@@ -691,7 +674,6 @@ func TestBuildSandboxByCodeInterpreter_SuccessNoWarmPool(t *testing.T) {
 	ifm := &Informers{
 		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
 		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
-		informerFactory:         newFactory(),
 		cubeInformerFactory:     factory,
 	}
 
@@ -751,7 +733,6 @@ func TestBuildSandboxByCodeInterpreter_SuccessWithWarmPool(t *testing.T) {
 	ifm := &Informers{
 		CodeInterpreterLister:   codeInterpreterInformer.Lister(),
 		CodeInterpreterInformer: codeInterpreterInformer.Informer(),
-		informerFactory:         newFactory(),
 		cubeInformerFactory:     factory,
 	}
 

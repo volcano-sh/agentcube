@@ -18,7 +18,7 @@ tracking-issue: "https://github.com/volcano-sh/agentcube/issues/257"
 
 This proposal adds E2B protocol compatibility to AgentCube so unmodified `e2b` and `e2b-code-interpreter` SDKs can run against Kubernetes-native sandboxes without introducing a new service or re-implementing `envd` in PicoD:
 
-1. **Built-in E2B module in `agentcube-router`**: Enabled by default (`--enable-e2b=true`) and fail-closed until configured. When `--e2b-domain` is set, `Host` dispatch routes `api.<E2B_DOMAIN>` to the E2B control plane and `<port>-<sandboxID>.<E2B_DOMAIN>` to a streaming data-plane proxy, leaving native AgentCube traffic unchanged.
+1. **Built-in E2B module in `agentcube-router`**: Enabled out of the box with no extra flags or domain configuration, and fail-closed until `e2b-api-keys` is configured. E2B control-plane routes (`/v2/sandboxes`, `/sandboxes/*`, etc.) coexist directly on the Router without conflicting with native `/v1/namespaces/...` paths, while `<port>-<sandboxID>.*` hosts dispatch to a streaming data-plane proxy.
 2. **Protocol-agnostic WorkloadManager and Store**: WorkloadManager and Redis/Valkey only add generic session lifecycle primitives (`TTL`, `Metadata`, `WorkloadKind`, `MaxExpiresAt`, owner listing, and `PATCH .../ttl`). They have zero awareness of E2B or `envd`, and Router keeps zero Kubernetes write permissions.
 3. **Reuse upstream `envd` and `code-interpreter`**: Opt-in `CodeInterpreter` templates (`authMode: none`) run Apache-2.0 `envd` (`49983`) and `code-interpreter` (`49999`), keeping PicoD focused on AgentCube's native workflow.
 
@@ -44,17 +44,17 @@ Many AI frameworks integrate with E2B's REST and ConnectRPC protocol. Running a 
 ```text
 Official E2B SDKs (e2b / e2b-code-interpreter)
   │  (HTTPS via Router --enable-tls or wildcard TLS Ingress preserving Host)
-  └──▶ [agentcube-router] (--enable-e2b=true, fail-closed)
-         ├── Host: api.<E2B_DOMAIN> (X-API-Key auth)
+  └──▶ [agentcube-router] (E2B built-in, fail-closed without e2b-api-keys)
+         ├── Control Plane Paths (/v2/sandboxes, /sandboxes/*, X-API-Key auth)
          │     ├── direct Store reads (list / get) + CodeInterpreter informer (read-only)
          │     ├── WorkloadManager HTTP/2+mTLS + X-AgentCube-User-Identity (create / TTL / delete)
          │     └── Pod :49983/init (rolls back via WM DELETE on failure)
-         ├── Host: <port>-<sandboxID>.<E2B_DOMAIN>
+         ├── Data Plane Host (<port>-<sandboxID>.*)
          │     └── E2B Data Plane Proxy (bypasses OIDC, PicoD JWT & concurrency semaphore)
          │           ├── :49983  envd (ConnectRPC, /files; blocks external /init, requires X-Access-Token)
          │           ├── :49999  code-interpreter (Router verifies E2B-Traffic-Access-Token when public traffic is disabled)
          │           └── :<port> user services (Router verifies E2B-Traffic-Access-Token when public traffic is disabled)
-         └── Other Hosts / Native Paths (/v1/namespaces/...)
+         └── Native Paths (/v1/namespaces/...)
                └── Existing Router Gin Engine (rejects E2B sessions)
 ```
 
@@ -90,7 +90,7 @@ Proxies streaming traffic directly to `http://<podIP>:<port>` for active E2B ses
 
 ### 1. Router Dispatch, TLS, and RBAC
 
-- **Fail-closed defaults**: Without `--e2b-domain`, Router intercepts no `Host` and native traffic is untouched. If the `e2b-api-keys` Secret is missing or empty, E2B API calls return `401`.
+- **Zero-config, fail-closed defaults**: E2B control-plane paths do not overlap with native `/v1/namespaces/...` paths, and data-plane requests are identified directly from the `<port>-<uuid>.*` `Host` prefix (with response `domain` inferred from `api.<domain>` when present). If the `e2b-api-keys` Secret is missing or empty, E2B API calls return `401` and native traffic is untouched.
 - **Two-way isolation**: Data-plane proxy requests bypass native OIDC, PicoD JWT injection, and the native concurrency semaphore (so long-lived streams don't starve native invocations). Native `/v1/namespaces/.../invocations/*` paths reject E2B sessions so callers cannot bypass proxy guards.
 - **TLS & RBAC**: E2B SDKs expect HTTPS (`api.<domain>` and `*.<domain>`), either via Router `--enable-tls` or wildcard TLS termination at Ingress. Router adds read-only `get/list/watch` on `codeinterpreters` (logging a warning and failing closed if RBAC hasn't been updated yet) and `get` on `e2b-api-keys`, with zero K8s workload write permissions.
 
@@ -111,7 +111,7 @@ Proxies streaming traffic directly to `http://<podIP>:<port>` for active E2B ses
 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
-| **Default-on E2B in unconfigured clusters** | Accidental exposure or startup failure | Fail closed when `--e2b-domain` or `e2b-api-keys` is absent; graceful RBAC fallback; `--enable-e2b=false` opt-out. |
+| **Default-on E2B in unconfigured clusters** | Accidental exposure or startup failure | Fail closed (`401`) when `e2b-api-keys` is absent; graceful RBAC fallback when `codeinterpreters` cannot be listed. |
 | **Direct Pod access to `49983` / `49999`** | Peer Pod hijacks warm Pod or bypasses token check | Restrict `49983` and `49999` ingress to Router via Pod NetworkPolicy; block `/init` and verify `E2B-Traffic-Access-Token` at proxy. |
 | **Cross-path leakage** | Native path reaches E2B Pod | Reject E2B sessions on native paths; require E2B session marker on proxy. |
 | **Pod/Claim leak on `/init` failure** | Orphaned cluster resources | Router triggers WorkloadManager `DELETE` rollback whenever `/init` fails. |

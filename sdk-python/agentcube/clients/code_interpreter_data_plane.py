@@ -136,7 +136,12 @@ class CodeInterpreterDataPlaneClient:
             headers=headers,
             **kwargs
         )
-        self._raise_for_status(response)
+        try:
+            self._raise_for_status(response)
+        except Exception:
+            if kwargs.get("stream"):
+                response.close()
+            raise
         return response
 
     def _raise_for_status(self, response: requests.Response) -> None:

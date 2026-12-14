@@ -20,13 +20,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/klog/v2"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
@@ -61,49 +59,6 @@ const (
 // isContextError reports whether err is a context cancellation or deadline error.
 func isContextError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
-func sandboxReadyWaitContextError(parentCtx, waitCtx context.Context) error {
-	if waitCtx.Err() == nil {
-		return nil
-	}
-	if context.Cause(waitCtx) == errSandboxCreationTimeout {
-		return errSandboxCreationTimeout
-	}
-	if err := parentCtx.Err(); err != nil {
-		return err
-	}
-	return waitCtx.Err()
-}
-
-func sandboxReadyWaitEnded(parentCtx, waitCtx context.Context, readErr error) (bool, error) {
-	if waitErr := sandboxReadyWaitContextError(parentCtx, waitCtx); waitErr != nil {
-		return true, waitErr
-	}
-	if isContextError(readErr) {
-		return true, readErr
-	}
-	return false, nil
-}
-
-func isRetryableSandboxReadError(err error) bool {
-	if isContextError(err) {
-		return false
-	}
-	return apierrors.IsNotFound(err) ||
-		apierrors.IsTimeout(err) ||
-		apierrors.IsServerTimeout(err) ||
-		apierrors.IsTooManyRequests(err) ||
-		apierrors.IsServiceUnavailable(err) ||
-		apierrors.IsInternalError(err) ||
-		apierrors.IsUnexpectedServerError(err) ||
-		errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) ||
-		utilnet.IsTimeout(err) ||
-		utilnet.IsProbableEOF(err) ||
-		utilnet.IsConnectionReset(err) ||
-		utilnet.IsHTTP2ConnectionLost(err) ||
-		utilnet.IsConnectionRefused(err)
 }
 
 // handleHealth handles health check requests
@@ -189,16 +144,20 @@ func (s *Server) handleSandboxCreate(c *gin.Context, kind string) {
 		return
 	}
 
+	// CRITICAL: Register watcher BEFORE creating the sandbox or sandbox claim.
+	// This ensures we don't miss the Ready state notification.
 	var resultChan <-chan SandboxStatusUpdate
+	var claimResultChan <-chan SandboxClaimStatusUpdate
 	if sandboxClaim == nil {
-		// CRITICAL: Register watcher BEFORE creating sandbox.
-		// This ensures we don't miss the Ready state notification for directly created sandboxes.
 		resultChan = s.sandboxController.WatchSandboxOnce(c.Request.Context(), namespace, sandboxName)
 		// Ensure cleanup is called when function returns to prevent memory leak.
 		defer s.sandboxController.UnWatchSandbox(namespace, sandboxName)
+	} else {
+		claimResultChan = s.sandboxClaimController.WatchSandboxClaimOnce(c.Request.Context(), sandboxClaim.Namespace, sandboxClaim.Name)
+		defer s.sandboxClaimController.UnWatchSandboxClaim(sandboxClaim.Namespace, sandboxClaim.Name)
 	}
 
-	response, err := s.createSandbox(c.Request.Context(), dynamicClient, sandbox, sandboxClaim, sandboxEntry, resultChan)
+	response, err := s.createSandbox(c.Request.Context(), dynamicClient, sandbox, sandboxClaim, sandboxEntry, resultChan, claimResultChan)
 	if err != nil {
 		s.respondSandboxCreateError(c, sandbox, err)
 		return
@@ -336,71 +295,78 @@ func (s *Server) waitForDirectSandboxReady(ctx context.Context, sandbox *sandbox
 	}
 }
 
-func (s *Server) waitForClaimSandboxReady(ctx context.Context, dynamicClient dynamic.Interface, sandboxClaim *extensionsv1beta1.SandboxClaim) (*sandboxv1beta1.Sandbox, error) {
-	return s.waitForClaimSandboxReadyWithTimeout(ctx, dynamicClient, sandboxClaim, sandboxCreationTimeout)
-}
+func (s *Server) waitForClaimSandboxReady(ctx context.Context, sandboxClaim *extensionsv1beta1.SandboxClaim, resultChan <-chan SandboxClaimStatusUpdate) (*extensionsv1beta1.SandboxClaim, error) {
+	if resultChan == nil {
+		return nil, errSandboxReadyWatcherNotRegistered
+	}
 
-func (s *Server) waitForClaimSandboxReadyWithTimeout(ctx context.Context, dynamicClient dynamic.Interface, sandboxClaim *extensionsv1beta1.SandboxClaim, timeout time.Duration) (*sandboxv1beta1.Sandbox, error) {
-	waitCtx, cancel := context.WithTimeoutCause(ctx, timeout, errSandboxCreationTimeout)
-	defer cancel()
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(sandboxCreationTimeout)
+	defer timer.Stop()
 
-	for {
-		claim, err := getSandboxClaim(waitCtx, dynamicClient, sandboxClaim.Namespace, sandboxClaim.Name)
-		if ended, waitErr := sandboxReadyWaitEnded(ctx, waitCtx, err); ended {
-			return nil, waitErr
+	select {
+	case result, ok := <-resultChan:
+		if !ok {
+			klog.Warningf("sandbox claim %s/%s ready watcher closed before ready", sandboxClaim.Namespace, sandboxClaim.Name)
+			return nil, errSandboxReadyWatcherClosed
 		}
-		if err != nil {
-			if !isRetryableSandboxReadError(err) {
-				return nil, api.NewInternalError(err)
-			}
-			klog.V(2).Infof("waiting for sandbox claim %s/%s status: %v", sandboxClaim.Namespace, sandboxClaim.Name, err)
+		readyClaim := result.SandboxClaim
+		if readyClaim == nil {
+			klog.Warningf("sandbox claim %s/%s ready watcher returned empty sandbox claim", sandboxClaim.Namespace, sandboxClaim.Name)
+			return nil, errSandboxReadyWatcherMissingSandbox
 		}
-		if err == nil {
-			if sandboxName := claim.Status.SandboxStatus.Name; sandboxName != "" {
-				createdSandbox, err := getSandbox(waitCtx, dynamicClient, sandboxClaim.Namespace, sandboxName)
-				if ended, waitErr := sandboxReadyWaitEnded(ctx, waitCtx, err); ended {
-					return nil, waitErr
-				}
-				if err != nil {
-					if !isRetryableSandboxReadError(err) {
-						return nil, api.NewInternalError(err)
-					}
-					klog.V(2).Infof("waiting for adopted sandbox %s/%s: %v", sandboxClaim.Namespace, sandboxName, err)
-				} else if getSandboxStatus(createdSandbox) == sandboxStatusReady {
-					if waitErr := sandboxReadyWaitContextError(ctx, waitCtx); waitErr != nil {
-						return nil, waitErr
-					}
-					klog.V(2).Infof("sandbox claim %s/%s adopted ready sandbox %s/%s", sandboxClaim.Namespace, sandboxClaim.Name, createdSandbox.Namespace, createdSandbox.Name)
-					return createdSandbox, nil
-				}
-			}
-		}
-
-		select {
-		case <-waitCtx.Done():
-			waitErr := sandboxReadyWaitContextError(ctx, waitCtx)
-			if errors.Is(waitErr, errSandboxCreationTimeout) {
-				klog.Warningf("sandbox claim %s/%s create timed out", sandboxClaim.Namespace, sandboxClaim.Name)
-			} else {
-				klog.Warningf("sandbox claim %s/%s wait canceled: %v", sandboxClaim.Namespace, sandboxClaim.Name, waitErr)
-			}
-			return nil, waitErr
-		case <-ticker.C:
-		}
+		klog.V(2).Infof("sandbox claim %s/%s bound to ready sandbox %s, verifying entrypoints", readyClaim.Namespace, readyClaim.Name, readyClaim.Status.SandboxStatus.Name)
+		return readyClaim, nil
+	case <-ctx.Done():
+		klog.Warningf("sandbox claim %s/%s wait canceled: %v", sandboxClaim.Namespace, sandboxClaim.Name, ctx.Err())
+		return nil, ctx.Err()
+	case <-timer.C:
+		klog.Warningf("sandbox claim %s/%s create timed out", sandboxClaim.Namespace, sandboxClaim.Name)
+		return nil, errSandboxCreationTimeout
 	}
 }
 
-func (s *Server) waitForCreatedSandbox(ctx context.Context, dynamicClient dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, resultChan <-chan SandboxStatusUpdate) (*sandboxv1beta1.Sandbox, error) {
+// waitForSandboxReady waits for the sandbox or sandbox claim to become ready and
+// returns its store entry and the pod IP to probe. For claims, agent-sandbox
+// mirrors the bound Sandbox's Ready condition and pod IPs into the claim status,
+// so neither the bound Sandbox nor its Pod is read.
+func (s *Server) waitForSandboxReady(ctx context.Context, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, sandboxEntry *sandboxEntry, resultChan <-chan SandboxStatusUpdate, claimResultChan <-chan SandboxClaimStatusUpdate) (*types.SandboxInfo, string, error) {
 	if sandboxClaim != nil {
-		return s.waitForClaimSandboxReady(ctx, dynamicClient, sandboxClaim)
+		readyClaim, err := s.waitForClaimSandboxReady(ctx, sandboxClaim, claimResultChan)
+		if err != nil {
+			return nil, "", err
+		}
+		podIP := readyClaim.Status.SandboxStatus.PodIPs[0]
+		storeCacheInfo := buildSandboxInfo(sandbox, podIP, sandboxEntry)
+		storeCacheInfo.SandboxID = string(readyClaim.UID)
+		storeCacheInfo.Status = sandboxStatusReady
+		return storeCacheInfo, podIP, nil
 	}
-	return s.waitForDirectSandboxReady(ctx, sandbox, resultChan)
+
+	createdSandbox, err := s.waitForDirectSandboxReady(ctx, sandbox, resultChan)
+	if err != nil {
+		return nil, "", err
+	}
+
+	// agent-sandbox creates a Pod with the same name as the Sandbox if no warm pool is used.
+	// If a warm pool is used, the adopted Pod name is stored in
+	// sandboxv1beta1.SandboxPodNameAnnotation.
+	sandboxPodName := createdSandbox.Name
+	if podName, exists := createdSandbox.Annotations[sandboxv1beta1.SandboxPodNameAnnotation]; exists { //nolint:staticcheck // Preserve support for legacy Pod-name annotations.
+		sandboxPodName = podName
+	}
+
+	podIP, err := s.k8sClient.GetSandboxPodIP(ctx, createdSandbox.Namespace, createdSandbox.Name, sandboxPodName)
+	if err != nil {
+		if isContextError(err) {
+			return nil, "", err
+		}
+		return nil, "", api.NewInternalError(fmt.Errorf("failed to get sandbox %s/%s pod IP: %w", createdSandbox.Namespace, createdSandbox.Name, err))
+	}
+	return buildSandboxInfo(createdSandbox, podIP, sandboxEntry), podIP, nil
 }
 
 // createSandbox performs sandbox creation and returns the response payload or an error with an HTTP status code.
-func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, sandboxEntry *sandboxEntry, resultChan <-chan SandboxStatusUpdate) (*types.CreateSandboxResponse, error) {
+func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, sandboxEntry *sandboxEntry, resultChan <-chan SandboxStatusUpdate, claimResultChan <-chan SandboxClaimStatusUpdate) (*types.CreateSandboxResponse, error) {
 	placeholder := buildSandboxPlaceHolder(sandbox, sandboxEntry)
 	if err := s.storeClient.StoreSandbox(ctx, placeholder); err != nil {
 		if isContextError(err) {
@@ -423,35 +389,17 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 		return nil, err
 	}
 
-	createdSandbox, err := s.waitForCreatedSandbox(ctx, dynamicClient, sandbox, sandboxClaim, resultChan)
+	storeCacheInfo, podIP, err := s.waitForSandboxReady(ctx, sandbox, sandboxClaim, sandboxEntry, resultChan, claimResultChan)
 	if err != nil {
 		return nil, err
-	}
-
-	// agent-sandbox creates a Pod with the same name as the Sandbox if no warm pool is used.
-	// If a warm pool is used, the adopted Pod name is stored in
-	// sandboxv1beta1.SandboxPodNameAnnotation.
-	sandboxNameForPod := createdSandbox.Name
-	sandboxPodName := createdSandbox.Name
-	if podName, exists := createdSandbox.Annotations[sandboxv1beta1.SandboxPodNameAnnotation]; exists { //nolint:staticcheck // Preserve support for legacy Pod-name annotations.
-		sandboxPodName = podName
-	}
-
-	podIP, err := s.k8sClient.GetSandboxPodIP(ctx, createdSandbox.Namespace, sandboxNameForPod, sandboxPodName)
-	if err != nil {
-		if isContextError(err) {
-			return nil, err
-		}
-		return nil, api.NewInternalError(fmt.Errorf("failed to get sandbox %s/%s pod IP: %w", createdSandbox.Namespace, sandboxNameForPod, err))
 	}
 	if err := s.waitForSandboxEntryPointsReady(ctx, podIP, sandboxEntry); err != nil {
 		if isContextError(err) {
 			return nil, err
 		}
-		return nil, api.NewInternalError(fmt.Errorf("failed to verify sandbox %s/%s entrypoints: %w", createdSandbox.Namespace, sandboxNameForPod, err))
+		return nil, api.NewInternalError(fmt.Errorf("failed to verify sandbox %s/%s entrypoints: %w", storeCacheInfo.SandboxNamespace, storeCacheInfo.Name, err))
 	}
 
-	storeCacheInfo := buildSandboxInfo(createdSandbox, podIP, sandboxEntry)
 	if sandboxClaim != nil {
 		storeCacheInfo.Name = sandboxClaim.Name
 		storeCacheInfo.SandboxNamespace = sandboxClaim.Namespace
@@ -475,8 +423,8 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 	}
 
 	needRollbackSandbox = false
-	klog.V(2).Infof("init sandbox %s/%s successfully, kind: %s, sessionID: %s", createdSandbox.Namespace,
-		createdSandbox.Name, createdSandbox.Kind, sandboxEntry.SessionID)
+	klog.V(2).Infof("init sandbox %s/%s successfully, kind: %s, sessionID: %s", storeCacheInfo.SandboxNamespace,
+		storeCacheInfo.Name, storeCacheInfo.Kind, sandboxEntry.SessionID)
 	return response, nil
 }
 

@@ -164,7 +164,6 @@ Options:
   --description TEXT      Agent description
   --region TEXT           Deployment region
   --cloud-provider TEXT   Cloud provider name (e.g., huawei)
-  --endpoint TEXT         Custom API endpoint for AgentCube
   --namespace TEXT        Kubernetes namespace to use for deployment [default: default]
   --verbose               Enable detailed logging
 ```

@@ -114,7 +114,7 @@ class InvokeRuntime:
         if not endpoint:
             raise ValueError(
                 "Agent endpoint is not available in metadata. "
-                "Please publish with --endpoint or ensure router_url is set."
+                "Please ensure router_url is set and republish."
             )
 
         if self.verbose:

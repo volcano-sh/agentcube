@@ -335,12 +335,9 @@ def publish(
 
         console.print(f"Successfully published agent: [bold green]{result['agent_name']}[/bold green]")
         console.print(f"Agent ID: [blue]{result['agent_id']}[/blue]")
-        if "agent_endpoint" in result:
-            console.print(f"Endpoint: [blue]{result['agent_endpoint']}[/blue]")
-
-        console.print(f"Namespace: [blue]{result.get('namespace', 'default')}[/blue]")
-        if "status" in result:
-            console.print(f"Status: [blue]{result['status']}[/blue]")
+        console.print(f"Endpoint: [blue]{result['agent_endpoint']}[/blue]")
+        console.print(f"Namespace: [blue]{result['namespace']}[/blue]")
+        console.print(f"Status: [blue]{result['status']}[/blue]")
 
     except Exception as e:
         _handle_error(e, "publishing agent", verbose)
@@ -469,15 +466,7 @@ def status(
         if status_info.get("agent_endpoint"):
             table.add_row("Endpoint", status_info["agent_endpoint"])
 
-        # Add last activity if available (from AgentCube)
-        if status_info.get("last_activity"):
-            table.add_row("Last Activity", status_info["last_activity"])
-
-        # Add note if available (e.g., when API is unavailable)
-        if status_info.get("note"):
-            table.add_row("Note", status_info["note"])
-
-        table.add_row("Namespace", status_info["k8s_deployment"]["namespace"])
+        table.add_row("Namespace", status_info["namespace"])
 
         console.print(table)
 

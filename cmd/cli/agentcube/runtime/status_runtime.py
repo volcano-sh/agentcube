@@ -93,25 +93,16 @@ class StatusRuntime:
 
         try:
             cr_name = metadata.agent_id
-            cr_namespace = self.agentcube_provider.namespace # Use the provider's namespace
+            cr_namespace = self.agentcube_provider.namespace
 
             cr_object = self.agentcube_provider.get_agent_runtime(cr_name, cr_namespace)
 
-            agent_status = "unknown"
             agent_endpoint = None
-            k8s_deployment_details = {
-                "type": "AgentRuntime",
-                "namespace": cr_namespace,
-                "deployment_name": cr_name
-            }
 
             if cr_object:
                 if "status" in cr_object:
                     agent_status = cr_object["status"].get("status", "pending")
                     agent_endpoint = cr_object["status"].get("agentEndpoint")
-
-                    # Merge full status into k8s_deployment_details for display
-                    k8s_deployment_details.update(cr_object["status"])
                 else:
                     agent_status = "created_no_status"
 
@@ -130,7 +121,7 @@ class StatusRuntime:
                 "version": metadata.version or "N/A",
                 "language": metadata.language,
                 "build_mode": metadata.build_mode,
-                "k8s_deployment": k8s_deployment_details
+                "namespace": cr_namespace,
             }
 
             if self.verbose:

@@ -191,10 +191,10 @@ func (s *Server) Start(ctx context.Context) error {
 	h2cHandler := h2c.NewHandler(s.engine, h2s) //nolint:staticcheck // Preserve HTTP/1.1 Upgrade support.
 
 	s.httpServer = &http.Server{
-		Addr:        addr,
-		Handler:     h2cHandler,
-		ReadTimeout: 30 * time.Second, // Longer timeout for potential long-running requests
-		IdleTimeout: 90 * time.Second, // golang http default transport's idletimeout is 90s
+		Addr:              addr,
+		Handler:           h2cHandler,
+		ReadHeaderTimeout: 30 * time.Second, // Guard against slow headers without cutting off streaming or large bodies
+		IdleTimeout:       90 * time.Second, // golang http default transport's idletimeout is 90s
 	}
 
 	// Listen for shutdown signal in goroutine

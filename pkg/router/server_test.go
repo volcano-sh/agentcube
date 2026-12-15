@@ -18,9 +18,14 @@ package router
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func setupTestEnv(t *testing.T) {
@@ -313,4 +318,93 @@ func TestServer_RedisIntegration(t *testing.T) {
 	if server.storeClient == nil {
 		t.Error("Store client was not created")
 	}
+}
+
+func TestServer_ReadHeaderTimeout(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.POST("/upload", func(c *gin.Context) {
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.String(http.StatusInternalServerError, err.Error())
+			return
+		}
+		c.String(http.StatusOK, string(body))
+	})
+
+	s := &Server{engine: engine}
+	srv := s.newHTTPServer("127.0.0.1:0")
+	if srv.ReadTimeout != 0 {
+		t.Fatalf("expected ReadTimeout to be 0, got %v", srv.ReadTimeout)
+	}
+	if srv.ReadHeaderTimeout != 30*time.Second {
+		t.Fatalf("expected ReadHeaderTimeout to be 30s, got %v", srv.ReadHeaderTimeout)
+	}
+
+	// Scale down ReadHeaderTimeout for fast deterministic tests.
+	srv.ReadHeaderTimeout = 100 * time.Millisecond
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+
+	t.Run("progressing body finishes past ReadHeaderTimeout", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		go func() {
+			defer pw.Close()
+			_, _ = pw.Write([]byte("part1-"))
+			time.Sleep(150 * time.Millisecond)
+			_, _ = pw.Write([]byte("part2"))
+		}()
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+ln.Addr().String()+"/upload", pr)
+		if err != nil {
+			t.Fatalf("failed to build request: %v", err)
+		}
+		resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("upload failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("failed to read response: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK || string(got) != "part1-part2" {
+			t.Fatalf("unexpected response: status=%d body=%q", resp.StatusCode, string(got))
+		}
+	})
+
+	t.Run("slow headers time out", func(t *testing.T) {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatalf("failed to dial: %v", err)
+		}
+		defer conn.Close()
+
+		// Send incomplete headers and stall past ReadHeaderTimeout.
+		if _, err := conn.Write([]byte("POST /upload HTTP/1.1\r\nHost: localhost\r\n")); err != nil {
+			t.Fatalf("failed to write partial headers: %v", err)
+		}
+
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 1)
+		_, err = conn.Read(buf)
+		if err == nil {
+			t.Fatal("expected connection to be closed on slow headers, got data")
+		}
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			t.Fatalf("server did not close slow-header connection in time: %v", err)
+		}
+	})
 }

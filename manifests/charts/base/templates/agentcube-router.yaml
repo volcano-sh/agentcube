@@ -90,7 +90,9 @@ spec:
             {{- end }}
           args:
             - --port={{ .Values.router.service.targetPort }}
+            {{- if .Values.router.debug }}
             - --debug
+            {{- end }}
             {{- if .Values.spire.enabled }}
             - --mtls-cert={{ .Values.spire.spiffeHelper.certDir }}/{{ .Values.spire.spiffeHelper.certFileName }}
             - --mtls-key={{ .Values.spire.spiffeHelper.certDir }}/{{ .Values.spire.spiffeHelper.keyFileName }}

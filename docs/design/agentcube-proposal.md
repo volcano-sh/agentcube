@@ -277,7 +277,8 @@ POST /v1/agent-runtime
 {
   "namespace": "string", // agentruntime CR namespace, required
   "name": "string",      // agentruntime CR name, required
-  "ttl": 3600            // requested maximum lifetime in seconds, optional
+  "ttl": 3600,           // requested maximum lifetime in seconds, optional
+  "idleTimeout": 300     // idle timeout in seconds, optional
 }
 ```
 
@@ -312,14 +313,19 @@ POST /v1/code-interpreter
 {
   "namespace": "string", // codeinterpreter CR namespace, required
   "name": "string",      // codeinterpreter CR name, required
-  "ttl": 3600            // requested maximum lifetime in seconds, optional
+  "ttl": 3600,           // requested maximum lifetime in seconds, optional
+  "idleTimeout": 300     // idle timeout in seconds, optional
 }
 ```
 
 For both creation APIs, the effective maximum lifetime is the smaller of the
 requested `ttl` and the workload CR's `spec.maxSessionDuration`. If `ttl` is
-omitted, `spec.maxSessionDuration` (or its default) is used. The independent
-`spec.sessionTimeout` idle limit may reclaim the session earlier.
+omitted, `spec.maxSessionDuration` (or its default) is used.
+
+For either API, `idleTimeout` overrides `spec.sessionTimeout` for the new session.
+It accepts positive integer seconds and is capped by the workload's maximum
+session duration. If omitted, the workload's idle timeout applies. Activity
+resets the idle timer without extending the TTL.
 
 Response body:
 

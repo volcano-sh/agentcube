@@ -235,6 +235,24 @@ func TestCreateSandboxRequest_RequestedTTL(t *testing.T) {
 	assert.Equal(t, 90*time.Second, (&CreateSandboxRequest{TTL: ptr.To[int64](90)}).RequestedTTL())
 }
 
+func TestCreateSandboxRequest_IdleTimeout(t *testing.T) {
+	assert.Zero(t, (&CreateSandboxRequest{}).RequestedIdleTimeout())
+	assert.Equal(t, 120*time.Second, (&CreateSandboxRequest{IdleTimeout: ptr.To[int64](120)}).RequestedIdleTimeout())
+
+	req := &CreateSandboxRequest{
+		Kind:        CodeInterpreterKind,
+		Namespace:   "default",
+		Name:        "ci",
+		IdleTimeout: ptr.To[int64](300),
+	}
+	assert.NoError(t, req.Validate())
+
+	for _, bad := range []int64{0, -10, 1 << 62} {
+		req.IdleTimeout = ptr.To(bad)
+		assert.Error(t, req.Validate())
+	}
+}
+
 func TestUpdateSandboxTTLRequest_Validate(t *testing.T) {
 	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120}).Validate())
 	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "set"}).Validate())

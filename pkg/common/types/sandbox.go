@@ -83,6 +83,9 @@ type CreateSandboxRequest struct {
 	// TTL is the client-requested maximum session lifetime in seconds. The
 	// workload's MaxSessionDuration remains the upper bound.
 	TTL *int64 `json:"ttl,omitempty"`
+	// IdleTimeout is the client-requested session idle timeout in seconds,
+	// overriding the workload's SessionTimeout (capped by MaxSessionDuration).
+	IdleTimeout *int64 `json:"idleTimeout,omitempty"`
 	// Metadata holds optional opaque key-value pairs stored with the session.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
@@ -113,13 +116,20 @@ type UpdateSandboxTTLResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-func (r *UpdateSandboxTTLRequest) Validate() error {
+func validateDurationSeconds(field string, seconds int64) error {
 	const maxDurationSeconds = (1<<63 - 1) / int64(time.Second)
-	if r.TTL <= 0 {
-		return fmt.Errorf("ttl must be greater than zero")
+	if seconds <= 0 {
+		return fmt.Errorf("%s must be greater than zero", field)
 	}
-	if r.TTL > maxDurationSeconds {
-		return fmt.Errorf("ttl exceeds the maximum supported duration")
+	if seconds > maxDurationSeconds {
+		return fmt.Errorf("%s exceeds the maximum supported duration", field)
+	}
+	return nil
+}
+
+func (r *UpdateSandboxTTLRequest) Validate() error {
+	if err := validateDurationSeconds("ttl", r.TTL); err != nil {
+		return err
 	}
 	switch r.Mode {
 	case "", "set", "extend":
@@ -147,12 +157,13 @@ func (car *CreateSandboxRequest) Validate() error {
 		return fmt.Errorf("name is required")
 	}
 	if car.TTL != nil {
-		const maxDurationSeconds = (1<<63 - 1) / int64(time.Second)
-		if *car.TTL <= 0 {
-			return fmt.Errorf("ttl must be greater than zero")
+		if err := validateDurationSeconds("ttl", *car.TTL); err != nil {
+			return err
 		}
-		if *car.TTL > maxDurationSeconds {
-			return fmt.Errorf("ttl exceeds the maximum supported duration")
+	}
+	if car.IdleTimeout != nil {
+		if err := validateDurationSeconds("idleTimeout", *car.IdleTimeout); err != nil {
+			return err
 		}
 	}
 	if err := validateMetadata(car.Metadata); err != nil {
@@ -186,4 +197,13 @@ func (car *CreateSandboxRequest) RequestedTTL() time.Duration {
 		return 0
 	}
 	return time.Duration(*car.TTL) * time.Second
+}
+
+// RequestedIdleTimeout returns the requested session idle timeout, or zero
+// when the client left idle timeout selection to the workload configuration.
+func (car *CreateSandboxRequest) RequestedIdleTimeout() time.Duration {
+	if car.IdleTimeout == nil {
+		return 0
+	}
+	return time.Duration(*car.IdleTimeout) * time.Second
 }

@@ -25,7 +25,6 @@ from typing import Any, Dict
 
 from agentcube.services.docker_service import DockerService
 from agentcube.services.metadata_service import MetadataService
-from agentcube.services.k8s_provider import KubernetesProvider
 from agentcube.services.agentcube_provider import AgentCubeProvider
 
 logger = logging.getLogger(__name__)
@@ -34,15 +33,13 @@ logger = logging.getLogger(__name__)
 class PublishRuntime:
     """Runtime for the publish command."""
 
-    def __init__(self, verbose: bool = False, provider: str = "agentcube") -> None:
+    def __init__(self, verbose: bool = False) -> None:
         self.verbose = verbose
-        self.provider = provider
         self.metadata_service = MetadataService(verbose=verbose)
         self.docker_service = DockerService(verbose=verbose)
 
-        # Providers for K8s deployments
-        self.agentcube_provider = None         # For agentcube provider (CRD)
-        self.k8s_provider = None    # For k8s provider (Deployment/Service)
+        # Provider for AgentRuntime CR deployments
+        self.agentcube_provider = None
 
         if self.verbose:
             logging.basicConfig(level=logging.DEBUG)
@@ -53,7 +50,7 @@ class PublishRuntime:
         **options: Any
     ) -> Dict[str, Any]:
         """
-        Publish the agent to AgentCube or K8s cluster.
+        Publish the agent to AgentCube.
 
         Args:
             workspace_path: Path to the agent workspace directory
@@ -68,7 +65,6 @@ class PublishRuntime:
         if self.verbose:
             logger.info(f"Starting publish process for workspace: {workspace_path}")
 
-        provider = options.get('provider', self.provider)
         namespace = str(options.get('namespace', 'default'))
 
         # Load metadata early to prepare image
@@ -82,12 +78,11 @@ class PublishRuntime:
             self.metadata_service.save_metadata(workspace_path, metadata)
             metadata = self.metadata_service.load_metadata(workspace_path)
 
-        if provider == "agentcube":
-            if not metadata.router_url or not metadata.workload_manager_url:
-                 raise ValueError(
-                    "Missing required configuration for AgentCube provider. "
-                    "Please ensure 'router_url' and 'workload_manager_url' are set in agent_metadata.yaml."
-                )
+        if not metadata.router_url or not metadata.workload_manager_url:
+            raise ValueError(
+                "Missing required configuration for AgentCube provider. "
+                "Please ensure 'router_url' and 'workload_manager_url' are set in agent_metadata.yaml."
+            )
 
         # Determine the final image URL for deployment, potentially pushing it
         # This will handle the logic of using metadata registry or explicit --image-url
@@ -96,20 +91,11 @@ class PublishRuntime:
         # Override options['image_url'] with the resolved final_image_url
         options['image_url'] = final_image_url
 
-        if provider == "agentcube":
-            try:
-                self.agentcube_provider = AgentCubeProvider(verbose=self.verbose, namespace=namespace)
-            except Exception as e:
-                logger.warning(f"Failed to initialize AgentCube provider for CRD: {e}")
-            return self._publish_cr_to_k8s(workspace_path, metadata, **options)
-        elif provider == "k8s":
-            try:
-                self.k8s_provider = KubernetesProvider(verbose=self.verbose, namespace=namespace)
-            except Exception as e:
-                logger.warning(f"Failed to initialize standard K8s provider: {e}")
-            return self._publish_k8s(workspace_path, metadata, **options)
-        else:
-            raise ValueError(f"Unsupported provider: {provider}. Supported providers are 'agentcube' and 'k8s'.")
+        try:
+            self.agentcube_provider = AgentCubeProvider(verbose=self.verbose, namespace=namespace)
+        except Exception as e:
+            logger.warning(f"Failed to initialize AgentCube provider for CRD: {e}")
+        return self._publish_cr_to_k8s(workspace_path, metadata, **options)
 
     def _publish_cr_to_k8s(
         self,
@@ -200,125 +186,6 @@ class PublishRuntime:
             logger.info(f"K8s publish (AgentRuntime CR) completed: {result}")
 
         return result
-
-    def _publish_k8s(
-        self,
-        workspace_path: Path,
-        metadata,
-        **options: Any
-    ) -> Dict[str, Any]:
-        """
-        Publish the agent to local Kubernetes cluster using standard Deployment/Service.
-
-        Args:
-            workspace_path: Path to the agent workspace directory
-            metadata: AgentMetadata object
-            **options: Additional publish options
-
-        Returns:
-            Dict containing publish results
-
-        Raises:
-            ValueError: If publish fails
-        """
-        if self.verbose:
-            logger.info(f"Publishing to K8s cluster (standard Deployment/Service) for workspace: {workspace_path}")
-
-        if not self.k8s_provider:
-            raise RuntimeError(
-                "Standard K8s provider is not initialized. Ensure Kubernetes is configured."
-            )
-
-        # Image URL is already resolved in publish()
-        image_url = options.get('image_url')
-        if not image_url:
-            raise ValueError("Image URL must be provided or configured in metadata.")
-
-        # Merge user-defined env from metadata with any env_vars from options
-        env_vars = dict(metadata.env) if metadata.env else {}
-        if options.get('env_vars'):
-            env_vars.update(options['env_vars'])
-
-        # Step 3: Deploy to K8s
-        k8s_info = None
-        try:
-            k8s_info = self.k8s_provider.deploy_agent(
-                agent_name=metadata.agent_name,
-                image_url=image_url,
-                port=metadata.port,
-                entrypoint=metadata.entrypoint,
-                replicas=options.get('replicas', 1),
-                node_port=options.get('node_port', None),
-                env_vars=env_vars or None
-            )
-
-            # Step 4: Update metadata with K8s deployment information (after creation, before readiness check)
-            # This ensures agent_id and agent_endpoint are saved even if readiness fails
-            updates = {
-                "agent_id": k8s_info["deployment_name"],
-                "agent_endpoint": k8s_info["service_url"],
-                "k8s_deployment": {
-                    **k8s_info,
-                    "status": "creating"
-                }
-            }
-            self.metadata_service.update_metadata(workspace_path, updates)
-
-            # --- Start readiness check ---
-            if self.verbose:
-                logger.info(f"Waiting for deployment '{k8s_info['deployment_name']}' to become ready...")
-
-            final_status = "failed"
-            try:
-                self.k8s_provider.wait_for_deployment_ready(k8s_info['deployment_name'], timeout=120)
-                final_status = "deployed"
-            except Exception as e:
-                error_message = str(e)
-                logger.error(f"Deployment '{k8s_info['deployment_name']}' failed readiness check: {error_message}")
-                updates = {
-                    "k8s_deployment": {
-                        **k8s_info,
-                        "status": final_status,
-                        "error": error_message
-                    }
-                }
-                self.metadata_service.update_metadata(workspace_path, updates)
-                raise RuntimeError(f"Failed to deploy to standard K8s: {error_message}")
-
-            # If readiness succeeds, update metadata with success status
-            updates = {
-                "k8s_deployment": {
-                    **k8s_info,
-                    "status": final_status
-                }
-            }
-            self.metadata_service.update_metadata(workspace_path, updates)
-
-            result = {
-                **k8s_info,
-                "status": final_status
-            }
-
-            if self.verbose:
-                logger.info(f"Standard K8s publish completed: {result}")
-
-            return result
-
-        except Exception as e:
-            error_message = str(e)
-            logger.error(f"Failed to create standard K8s resources for {metadata.agent_name}: {error_message}")
-            if k8s_info:
-                updates = {
-                    "agent_id": k8s_info.get("deployment_name", metadata.agent_name),
-                    "agent_endpoint": k8s_info.get("service_url", ""),
-                    "k8s_deployment": {
-                        **k8s_info,
-                        "status": "failed",
-                        "error": error_message
-                    }
-                }
-                self.metadata_service.update_metadata(workspace_path, updates)
-            raise RuntimeError(f"Failed to deploy to standard K8s: {error_message}")
 
     def _prepare_image_for_publishing(
         self,

@@ -288,21 +288,6 @@ def publish(
         "--cloud-provider",
         help="Cloud provider name (e.g., huawei)",
     ),
-    provider: str = typer.Option(
-        "agentcube",
-        "--provider",
-        help="Target provider: 'agentcube' (AgentRuntime CR) or 'k8s' (Deployment/Service)",
-    ),
-    node_port: Optional[int] = typer.Option(
-        None,
-        "--node-port",
-        help="Specific NodePort to use (30000-32767) for K8s deployment",
-    ),
-    replicas: Optional[int] = typer.Option(
-        None,
-        "--replicas",
-        help="Number of replicas for K8s deployment (default: 1)",
-    ),
     namespace: Optional[str] = typer.Option(
         None,
         "--namespace",
@@ -315,10 +300,9 @@ def publish(
     ),
 ) -> None:
     """
-    Publish the agent image to AgentCube or local Kubernetes cluster.
+    Publish the agent image to AgentCube.
 
-    This command publishes the built agent to AgentCube or deploys it to
-    a local Kubernetes cluster for testing and development.
+    This command publishes the built agent to AgentCube as an AgentRuntime CR.
     """
     try:
         with Progress(
@@ -328,7 +312,7 @@ def publish(
         ) as progress:
             task = progress.add_task("Publishing agent...", total=None)
 
-            runtime = PublishRuntime(verbose=verbose, provider=provider)
+            runtime = PublishRuntime(verbose=verbose)
             workspace_path = Path(workspace).resolve()
 
             options = {
@@ -339,9 +323,6 @@ def publish(
                 "description": description,
                 "region": region,
                 "cloud_provider": cloud_provider,
-                "provider": provider, # Pass provider down
-                "node_port": node_port,
-                "replicas": replicas,
                 "namespace": namespace,
             }
 
@@ -354,15 +335,9 @@ def publish(
 
         console.print(f"Successfully published agent: [bold green]{result['agent_name']}[/bold green]")
         console.print(f"Agent ID: [blue]{result['agent_id']}[/blue]")
-        if "agent_endpoint" in result:
-            console.print(f"Endpoint: [blue]{result['agent_endpoint']}[/blue]")
-
-        if provider == "agentcube" or provider == "k8s":
-            console.print(f"Namespace: [blue]{result.get('namespace', 'default')}[/blue]")
-            if "status" in result:
-                 console.print(f"Status: [blue]{result['status']}[/blue]")
-            if "node_port" in result: # For standard K8s provider if it returns node_port
-                console.print(f"NodePort: [blue]{result['node_port']}[/blue]")
+        console.print(f"Endpoint: [blue]{result['agent_endpoint']}[/blue]")
+        console.print(f"Namespace: [blue]{result['namespace']}[/blue]")
+        console.print(f"Status: [blue]{result['status']}[/blue]")
 
     except Exception as e:
         _handle_error(e, "publishing agent", verbose)
@@ -386,11 +361,6 @@ def invoke(
         "--header",
         help="Custom HTTP headers (e.g., 'Authorization: Bearer token'). Can be specified multiple times.",
     ),
-    provider: str = typer.Option(
-        "agentcube",
-        "--provider",
-        help="Target provider: 'agentcube' (AgentRuntime CR) or 'k8s' (Deployment/Service)",
-    ),
     verbose: bool = typer.Option(
         False,
         "--verbose",
@@ -398,7 +368,7 @@ def invoke(
     ),
 ) -> None:
     """
-    Invoke a published agent via AgentCube or Kubernetes.
+    Invoke a published agent via AgentCube.
 
     This command sends a request to a published agent, allowing you
     to test and interact with your deployed agent.
@@ -411,7 +381,7 @@ def invoke(
         ) as progress:
             task = progress.add_task("Invoking agent...", total=None)
 
-            runtime = InvokeRuntime(verbose=verbose, provider=provider)
+            runtime = InvokeRuntime(verbose=verbose)
             workspace_path = Path(workspace).resolve()
 
             # Parse payload
@@ -455,11 +425,6 @@ def status(
         help="Path to the agent workspace directory",
         show_default=True,
     ),
-    provider: str = typer.Option(
-        "agentcube",
-        "--provider",
-        help="Target provider: 'agentcube' (AgentRuntime CR) or 'k8s' (Deployment/Service)",
-    ),
     verbose: bool = typer.Option(
         False,
         "--verbose",
@@ -469,14 +434,14 @@ def status(
     """
     Check the status of a published agent.
 
-    This command queries AgentCube or Kubernetes for the current state
+    This command queries AgentCube for the current state
     of the agent associated with the workspace.
     """
     try:
-        runtime = StatusRuntime(verbose=verbose, provider=provider)
+        runtime = StatusRuntime(verbose=verbose)
         workspace_path = Path(workspace).resolve()
 
-        status_info = runtime.get_status(workspace_path, provider=provider)
+        status_info = runtime.get_status(workspace_path)
 
         if status_info.get("status") == "not_published":
             console.print("No agent found. Please publish an agent first.")
@@ -501,33 +466,7 @@ def status(
         if status_info.get("agent_endpoint"):
             table.add_row("Endpoint", status_info["agent_endpoint"])
 
-        # Add last activity if available (from AgentCube)
-        if status_info.get("last_activity"):
-            table.add_row("Last Activity", status_info["last_activity"])
-
-        # Add note if available (e.g., when API is unavailable)
-        if status_info.get("note"):
-            table.add_row("Note", status_info["note"])
-
-        # Add K8s-specific information if available
-        if "k8s_deployment" in status_info:
-            k8s_info = status_info["k8s_deployment"]
-            table.add_row("Namespace", k8s_info.get("namespace", "N/A"))
-            table.add_row("NodePort", str(k8s_info.get("node_port", "N/A")))
-
-            if "replicas" in k8s_info:
-                replicas = k8s_info["replicas"]
-                table.add_row(
-                    "Replicas",
-                    f"{replicas.get('ready', 0)}/{replicas.get('desired', 0)}"
-                )
-
-            if "pods" in k8s_info:
-                pods_status = ", ".join([
-                    f"{pod['name']}: {pod['phase']}"
-                    for pod in k8s_info["pods"][:3]  # Show first 3 pods
-                ])
-                table.add_row("Pods", pods_status)
+        table.add_row("Namespace", status_info["namespace"])
 
         console.print(table)
 

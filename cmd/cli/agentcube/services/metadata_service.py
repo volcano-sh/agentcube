@@ -74,7 +74,7 @@ class AgentMetadata(BaseModel):
         None, description="Extra env vars to inject into the agent container"
     )
 
-    # Kubernetes deployment fields (filled when using K8s provider)
+    # Kubernetes deployment fields
     k8s_deployment: Optional[Dict[str, Any]] = Field(None, description="Kubernetes deployment information")
 
     @field_validator('language')

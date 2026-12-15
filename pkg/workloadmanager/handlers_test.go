@@ -760,6 +760,7 @@ func TestHandleSandboxCreate(t *testing.T) {
 		expectMessage     string
 		expectCreateCalls int
 		expectTTL         time.Duration
+		expectIdleTimeout time.Duration
 	}{
 		{
 			name:          "invalid json",
@@ -847,11 +848,12 @@ func TestHandleSandboxCreate(t *testing.T) {
 		{
 			name:              "create sandbox success code interpreter",
 			kind:              types.CodeInterpreterKind,
-			body:              `{"name":"workload","namespace":"ns","ttl":60}`,
+			body:              `{"name":"workload","namespace":"ns","ttl":60,"idleTimeout":30}`,
 			createResp:        &types.CreateSandboxResponse{SessionID: "sess-1", SandboxID: "id-2", SandboxName: "sandbox-2"},
 			expectStatus:      http.StatusOK,
 			expectCreateCalls: 1,
 			expectTTL:         time.Minute,
+			expectIdleTimeout: 30 * time.Second,
 		},
 	}
 
@@ -872,22 +874,24 @@ func TestHandleSandboxCreate(t *testing.T) {
 			patches := gomonkey.NewPatches()
 			defer patches.Reset()
 
-			patches.ApplyFunc(buildSandboxByAgentRuntime, func(_, _, _ string, requestedTTL time.Duration, _ *Informers) (*sandboxv1beta1.Sandbox, *sandboxEntry, error) {
+			patches.ApplyFunc(buildSandboxByAgentRuntime, func(_, _, _ string, requestedTTL, requestedIdleTimeout time.Duration, _ *Informers) (*sandboxv1beta1.Sandbox, *sandboxEntry, error) {
 				if tc.kind != types.AgentRuntimeKind {
 					return nil, nil, errors.New("unexpected kind")
 				}
 				require.Equal(t, tc.expectTTL, requestedTTL)
+				require.Equal(t, tc.expectIdleTimeout, requestedIdleTimeout)
 				if tc.buildErr != nil {
 					return nil, nil, tc.buildErr
 				}
 				return sb, entry, nil
 			})
 
-			patches.ApplyFunc(buildSandboxByCodeInterpreter, func(_, _, _ string, requestedTTL time.Duration, _ *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
+			patches.ApplyFunc(buildSandboxByCodeInterpreter, func(_, _, _ string, requestedTTL, requestedIdleTimeout time.Duration, _ *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
 				if tc.kind != types.CodeInterpreterKind {
 					return nil, nil, nil, errors.New("unexpected kind")
 				}
 				require.Equal(t, tc.expectTTL, requestedTTL)
+				require.Equal(t, tc.expectIdleTimeout, requestedIdleTimeout)
 				if tc.buildErr != nil {
 					return nil, nil, nil, tc.buildErr
 				}

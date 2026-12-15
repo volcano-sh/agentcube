@@ -410,7 +410,7 @@ func TestBuildSandboxByAgentRuntime_NotFound(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	_, _, err := buildSandboxByAgentRuntime(testNamespace, "missing", "", 0, ifm)
+	_, _, err := buildSandboxByAgentRuntime(testNamespace, "missing", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrAgentRuntimeNotFound) {
 		t.Fatalf("expected error %v, got %v", api.ErrAgentRuntimeNotFound, err)
 	}
@@ -452,7 +452,7 @@ func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", time.Hour, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", time.Hour, 0, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -515,7 +515,7 @@ func TestBuildSandboxByAgentRuntime_DefaultTimeouts(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, 0, ifm)
 	assert.NoError(t, err)
 	assert.NotNil(t, sandbox)
 	assert.NotNil(t, entry)
@@ -556,7 +556,7 @@ func TestBuildSandboxByAgentRuntime_CustomTimeouts(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, 0, ifm)
 	assert.NoError(t, err)
 	assert.NotNil(t, sandbox)
 	assert.NotNil(t, entry)
@@ -576,7 +576,7 @@ func TestBuildSandboxByCodeInterpreter_NotFound(t *testing.T) {
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "missing", "", 0, ifm)
+	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "missing", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrCodeInterpreterNotFound) {
 		t.Fatalf("expected error %v, got %v", api.ErrCodeInterpreterNotFound, err)
 	}
@@ -610,7 +610,7 @@ func TestBuildSandboxByCodeInterpreter_PicodAuthFailsWithoutKey(t *testing.T) {
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-picod-no-key", "", 0, ifm)
+	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-picod-no-key", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrPublicKeyMissing) {
 		t.Fatalf("expected error %v, got %v", api.ErrPublicKeyMissing, err)
 	}
@@ -643,7 +643,7 @@ func TestBuildSandboxByCodeInterpreter_DefaultAuthFailsWithoutKey(t *testing.T) 
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-default-auth-no-key", "", 0, ifm)
+	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-default-auth-no-key", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrPublicKeyMissing) {
 		t.Fatalf("expected error %v, got %v", api.ErrPublicKeyMissing, err)
 	}
@@ -678,7 +678,7 @@ func TestBuildSandboxByCodeInterpreter_SuccessNoWarmPool(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, "ci-no-wp", "", 30*time.Minute, ifm)
+	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, "ci-no-wp", "", 30*time.Minute, 0, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -737,7 +737,7 @@ func TestBuildSandboxByCodeInterpreter_SuccessWithWarmPool(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, testCodeInterpreterWarmPool, "", 30*time.Minute, ifm)
+	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, testCodeInterpreterWarmPool, "", 30*time.Minute, 0, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -866,4 +866,14 @@ func TestBuildSandboxClaimObject_OwnershipLabels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEffectiveSessionIdleTimeout(t *testing.T) {
+	sessionTimeout := &metav1.Duration{Duration: 30 * time.Minute}
+	maxDuration := &metav1.Duration{Duration: 2 * time.Hour}
+
+	assert.Equal(t, 5*time.Minute, effectiveSessionIdleTimeout(5*time.Minute, sessionTimeout, maxDuration))
+	assert.Equal(t, 2*time.Hour, effectiveSessionIdleTimeout(5*time.Hour, sessionTimeout, maxDuration))
+	assert.Equal(t, 30*time.Minute, effectiveSessionIdleTimeout(0, sessionTimeout, maxDuration))
+	assert.Equal(t, DefaultSandboxIdleTimeout, effectiveSessionIdleTimeout(0, nil, maxDuration))
 }

@@ -65,7 +65,7 @@ Official E2B SDKs (e2b / e2b-code-interpreter)
 
 #### Control Plane (`Host: api.<E2B_DOMAIN>`)
 
-All sandbox endpoints require `X-API-Key` (scoped to `(ownerId, namespace)` via `e2b-api-keys`).
+All sandbox endpoints operate within a single default namespace (multi-namespace / API key mapping is deferred to a follow-up).
 
 | Endpoint | Status | Backend | Behavior |
 | :--- | :--- | :--- | :--- |
@@ -100,7 +100,7 @@ Proxies streaming traffic directly to `http://<podIP>:<port>` for active E2B ses
 ### 2. WorkloadManager and Store Contract
 
 - **Single writer & daemon initialization**: WorkloadManager is the sole writer of `SandboxInfo` (Router only calls `UpdateSessionLastActivity` for idle keep-alive). For `envd`-enabled `CodeInterpreter` templates, WorkloadManager resolves the CR via its existing informer, claims/creates the Pod, generates a random `envdAccessToken`, calls `POST http://<podIP>:49983/init` (redirects disabled) with `envVars` and token, deletes the Pod in-process without writing to Store if `/init` fails, and otherwise persists the complete `SandboxInfo` (`templateId`, `envdVersion`, `envdAccessToken`, etc.) atomically.
-- **Ownership & `WorkloadKind`**: API keys in `e2b-api-keys` (SHA-256 hex) map to `(ownerId, namespace)`, which Router forwards via signed `X-AgentCube-User-Identity`. WorkloadManager persists `WorkloadKind` and `MaxExpiresAt` on `SandboxInfo` and enforces owner, namespace, and kind checks on `PATCH /ttl` and `DELETE`.
+- **Ownership & `WorkloadKind`**: E2B sandboxes run in a single default namespace initially (per-key `ownerId`/namespace mapping is deferred). WorkloadManager persists `WorkloadKind` and `MaxExpiresAt` on `SandboxInfo` and enforces namespace and kind checks on `PATCH /ttl` and `DELETE`.
 - **Direct Store reads**: Router reads `ListActiveSandboxes` (`owner:<ownerID>:sessions`) and `GetSandboxBySessionID` directly from Redis/Valkey.
 - **Cluster-safe TTL updates & idle timeout**: `UpdateSandboxExpiry` updates the session record (`SetXX`) and expiry index (`ZAdd`) in both Redis and Valkey. AgentCube's existing idle timeout (`CodeInterpreter.Spec.SessionTimeout`) continues to work alongside `ExpiresAt` (refreshed on E2B data-plane traffic via `UpdateSessionLastActivity`), while direct CodeInterpreter `ShutdownTime` is capped at `MaxSessionDuration`.
 - **Session IDs**: Reuses AgentCube's 36-char UUID `SessionID` as `sandboxID` (`<port>-<uuid>` stays under the 63-char DNS label limit).

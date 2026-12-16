@@ -19,7 +19,7 @@ redis:
 # AgentCube Router
 router:
   replicas: 1
-  debug: true
+  debug: false
   image:
     repository: ghcr.io/volcano-sh/agentcube-router
     pullPolicy: IfNotPresent

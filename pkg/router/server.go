@@ -180,22 +180,25 @@ func (s *Server) setupRoutes() {
 	v1.POST("/namespaces/:namespace/code-interpreters/:name/invocations/*path", s.handleCodeInterpreterInvoke)
 }
 
-// Start starts the Router API server
-func (s *Server) Start(ctx context.Context) error {
-	addr := ":" + s.config.Port
-
+func (s *Server) newHTTPServer(addr string) *http.Server {
 	// Create HTTP/2 server for better performance
 	h2s := &http2.Server{} //nolint:staticcheck // h2c.NewHandler needs x/net/http2.Server to support HTTP/1.1 Upgrade.
 
 	// Wrap handler with h2c for HTTP/2 cleartext support
 	h2cHandler := h2c.NewHandler(s.engine, h2s) //nolint:staticcheck // Preserve HTTP/1.1 Upgrade support.
 
-	s.httpServer = &http.Server{
-		Addr:        addr,
-		Handler:     h2cHandler,
-		ReadTimeout: 30 * time.Second, // Longer timeout for potential long-running requests
-		IdleTimeout: 90 * time.Second, // golang http default transport's idletimeout is 90s
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h2cHandler,
+		ReadHeaderTimeout: 30 * time.Second, // Guard against slow headers without cutting off streaming or large bodies
+		IdleTimeout:       90 * time.Second, // golang http default transport's idletimeout is 90s
 	}
+}
+
+// Start starts the Router API server
+func (s *Server) Start(ctx context.Context) error {
+	addr := ":" + s.config.Port
+	s.httpServer = s.newHTTPServer(addr)
 
 	// Listen for shutdown signal in goroutine
 	go func() {

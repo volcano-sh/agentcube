@@ -17,6 +17,8 @@ limitations under the License.
 package types
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,4 +245,29 @@ func TestUpdateSandboxTTLRequest_Validate(t *testing.T) {
 	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: -5}).Validate())
 	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 1 << 62}).Validate())
 	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "invalid"}).Validate())
+}
+
+func TestCreateSandboxRequest_ValidateMetadata(t *testing.T) {
+	base := func(md map[string]string) *CreateSandboxRequest {
+		return &CreateSandboxRequest{
+			Kind:      CodeInterpreterKind,
+			Namespace: "default",
+			Name:      "test-ci",
+			Metadata:  md,
+		}
+	}
+
+	assert.NoError(t, base(map[string]string{"env": "prod", "user": "alice"}).Validate())
+	assert.ErrorContains(t, base(map[string]string{"": "val"}).Validate(), "metadata key cannot be empty")
+	longKey := strings.Repeat("k", maxMetadataKeyLength+1)
+	err := base(map[string]string{longKey: "v"}).Validate()
+	assert.ErrorContains(t, err, fmt.Sprintf("length %d exceeds maximum length of %d", len(longKey), maxMetadataKeyLength))
+	assert.NotContains(t, err.Error(), longKey)
+	assert.ErrorContains(t, base(map[string]string{"k": strings.Repeat("v", maxMetadataValueLength+1)}).Validate(), "exceeds maximum length")
+
+	tooMany := make(map[string]string, maxMetadataEntries+1)
+	for i := range maxMetadataEntries + 1 {
+		tooMany[fmt.Sprintf("k-%d", i)] = "v"
+	}
+	assert.ErrorContains(t, base(tooMany).Validate(), "exceeds maximum")
 }

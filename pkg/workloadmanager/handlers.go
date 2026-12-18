@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 
@@ -175,9 +176,12 @@ func (s *Server) handleSandboxCreate(c *gin.Context, kind string) {
 		return
 	}
 
-	// Set ownership on the store entry as well
+	// Set ownership and metadata on the store entry as well
 	if ownerID != "" {
 		sandboxEntry.OwnerID = ownerID
+	}
+	if len(sandboxReq.Metadata) > 0 {
+		sandboxEntry.Metadata = maps.Clone(sandboxReq.Metadata)
 	}
 
 	// Calculate sandbox name and namespace before creating.
@@ -456,6 +460,7 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 		OwnerID:     sandboxEntry.OwnerID,
 		CreatedAt:   storeCacheInfo.CreatedAt,
 		ExpiresAt:   storeCacheInfo.ExpiresAt,
+		Metadata:    storeCacheInfo.Metadata,
 	}
 
 	if err := s.markSandboxAsReady(ctx, storeCacheInfo); err != nil {

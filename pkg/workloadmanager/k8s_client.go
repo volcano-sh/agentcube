@@ -74,6 +74,7 @@ type sandboxEntry struct {
 	MaxSessionDuration time.Duration
 	ExpiresAt          time.Time
 	MaxExpiresAt       time.Time
+	Metadata           map[string]string
 	Ports              []runtimev1alpha1.TargetPort
 	IdleTimeout        time.Duration
 }

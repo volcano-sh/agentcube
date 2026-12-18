@@ -375,6 +375,7 @@ func TestValkeyStore_UpdateSandboxExpiryAndListActive(t *testing.T) {
 	sb1 := newTestSandbox("sb-1", "sess-1", initial)
 	sb1.OwnerID = "owner-a"
 	sb1.SandboxNamespace = "ns-1"
+	sb1.Metadata = map[string]string{"env": "staging"}
 	sb1.CreatedAt = now.Add(-2 * time.Minute)
 
 	sb2 := newTestSandbox("sb-2", "sess-2", initial)
@@ -396,6 +397,7 @@ func TestValkeyStore_UpdateSandboxExpiryAndListActive(t *testing.T) {
 	got, err = c.UpdateSandboxExpiry(ctx, "sess-1", longer, true)
 	assert.NoError(t, err)
 	assert.Equal(t, longer.Unix(), got.ExpiresAt.Unix())
+	assert.Equal(t, map[string]string{"env": "staging"}, got.Metadata)
 	score, err := mr.ZScore(c.expiryIndexKey, "sess-1")
 	assert.NoError(t, err)
 	assert.Equal(t, longer.Unix(), int64(score))

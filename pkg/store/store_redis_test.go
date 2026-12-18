@@ -357,6 +357,7 @@ func TestRedisStore_UpdateSandboxExpiry(t *testing.T) {
 	initial := now.Add(10 * time.Minute)
 	sb := newTestSandbox("sb-1", "sess-1", initial)
 	sb.OwnerID = "owner-a"
+	sb.Metadata = map[string]string{"env": "prod", "owner": "alice"}
 	sb.EntryPoints = []types.SandboxEntryPoint{{Path: "/", Protocol: "HTTP", Endpoint: "10.0.0.1:49983"}}
 
 	assert.NoError(t, c.StoreSandbox(ctx, sb))
@@ -373,6 +374,7 @@ func TestRedisStore_UpdateSandboxExpiry(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, longer.Unix(), got.ExpiresAt.Unix())
 	assert.Len(t, got.EntryPoints, 1)
+	assert.Equal(t, map[string]string{"env": "prod", "owner": "alice"}, got.Metadata)
 
 	score, err := mr.ZScore(c.expiryIndexKey, "sess-1")
 	assert.NoError(t, err)

@@ -516,3 +516,38 @@ func TestBuildSandboxInfo_OwnerID(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildSandboxMetadata(t *testing.T) {
+	sandbox := &sandboxv1beta1.Sandbox{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "test-sandbox",
+			Namespace:         "default",
+			UID:               "uid-123",
+			CreationTimestamp: metav1.Now(),
+		},
+	}
+
+	source := map[string]string{"env": "prod", "team": "core"}
+	entry := &sandboxEntry{
+		Kind:        types.SandboxKind,
+		SessionID:   "session-meta",
+		Metadata:    source,
+		IdleTimeout: 15 * time.Minute,
+	}
+
+	placeholder := buildSandboxPlaceHolder(sandbox, entry)
+	info := buildSandboxInfo(sandbox, "10.0.0.1", entry)
+
+	assert.Equal(t, map[string]string{"env": "prod", "team": "core"}, placeholder.Metadata)
+	assert.Equal(t, map[string]string{"env": "prod", "team": "core"}, info.Metadata)
+
+	// Mutating the entry map after construction must not affect built SandboxInfo copies.
+	source["env"] = "mutated"
+	assert.Equal(t, "prod", placeholder.Metadata["env"])
+	assert.Equal(t, "prod", info.Metadata["env"])
+
+	// Empty metadata should remain nil so omitempty skips serializing {}.
+	emptyEntry := &sandboxEntry{Kind: types.SandboxKind, SessionID: "session-empty", Metadata: map[string]string{}}
+	assert.Nil(t, buildSandboxPlaceHolder(sandbox, emptyEntry).Metadata)
+	assert.Nil(t, buildSandboxInfo(sandbox, "10.0.0.1", emptyEntry).Metadata)
+}

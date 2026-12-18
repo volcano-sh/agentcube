@@ -19,6 +19,7 @@ package workloadmanager
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"strconv"
 	"time"
@@ -62,6 +63,10 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 	if idleTimeout == 0 {
 		idleTimeout = DefaultSandboxIdleTimeout
 	}
+	var metadata map[string]string
+	if len(entry.Metadata) > 0 {
+		metadata = maps.Clone(entry.Metadata)
+	}
 	return &types.SandboxInfo{
 		Kind:             entry.Kind,
 		WorkloadKind:     entry.WorkloadKind,
@@ -72,6 +77,7 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 		CreatedAt:        createdAt,
 		ExpiresAt:        expiresAt,
 		MaxExpiresAt:     entry.MaxExpiresAt,
+		Metadata:         metadata,
 		Status:           "creating",
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}
@@ -100,6 +106,10 @@ func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sand
 	if idleTimeout == 0 {
 		idleTimeout = DefaultSandboxIdleTimeout
 	}
+	var metadata map[string]string
+	if len(entry.Metadata) > 0 {
+		metadata = maps.Clone(entry.Metadata)
+	}
 	return &types.SandboxInfo{
 		Kind:             entry.Kind,
 		WorkloadKind:     entry.WorkloadKind,
@@ -112,6 +122,7 @@ func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sand
 		CreatedAt:        createdAt,
 		ExpiresAt:        expiresAt,
 		MaxExpiresAt:     entry.MaxExpiresAt,
+		Metadata:         metadata,
 		Status:           getSandboxStatus(sandbox),
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}

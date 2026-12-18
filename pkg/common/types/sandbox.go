@@ -26,6 +26,12 @@ import (
 // DefaultSandboxIdleTimeout is used when a session has no configured idle timeout.
 const DefaultSandboxIdleTimeout = 15 * time.Minute
 
+const (
+	maxMetadataEntries     = 64
+	maxMetadataKeyLength   = 128
+	maxMetadataValueLength = 1024
+)
+
 type SandboxInfo struct {
 	Kind             string              `json:"kind"`
 	WorkloadKind     string              `json:"workloadKind,omitempty"`
@@ -38,6 +44,7 @@ type SandboxInfo struct {
 	CreatedAt        time.Time           `json:"createdAt"`
 	ExpiresAt        time.Time           `json:"expiresAt"`
 	MaxExpiresAt     time.Time           `json:"maxExpiresAt,omitempty"`
+	Metadata         map[string]string   `json:"metadata,omitempty"`
 	// IdleTimeout is the per-sandbox idle timeout configured via SessionTimeout on the
 	// AgentRuntime or CodeInterpreter spec. It is stored in the JSON blob so activity
 	// updates can compute the session's idle expiry deadline.
@@ -73,6 +80,8 @@ type CreateSandboxRequest struct {
 	// TTL is the client-requested maximum session lifetime in seconds. The
 	// workload's MaxSessionDuration remains the upper bound.
 	TTL *int64 `json:"ttl,omitempty"`
+	// Metadata holds optional opaque key-value pairs stored with the session.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 type CreateSandboxResponse struct {
@@ -84,6 +93,7 @@ type CreateSandboxResponse struct {
 	OwnerID     string              `json:"ownerId,omitempty"`
 	CreatedAt   time.Time           `json:"createdAt,omitempty"`
 	ExpiresAt   time.Time           `json:"expiresAt,omitempty"`
+	Metadata    map[string]string   `json:"metadata,omitempty"`
 }
 
 type UpdateSandboxTTLRequest struct {
@@ -140,6 +150,27 @@ func (car *CreateSandboxRequest) Validate() error {
 		}
 		if *car.TTL > maxDurationSeconds {
 			return fmt.Errorf("ttl exceeds the maximum supported duration")
+		}
+	}
+	if err := validateMetadata(car.Metadata); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateMetadata(metadata map[string]string) error {
+	if len(metadata) > maxMetadataEntries {
+		return fmt.Errorf("metadata exceeds maximum of %d entries", maxMetadataEntries)
+	}
+	for k, v := range metadata {
+		if k == "" {
+			return fmt.Errorf("metadata key cannot be empty")
+		}
+		if len(k) > maxMetadataKeyLength {
+			return fmt.Errorf("metadata key length %d exceeds maximum length of %d", len(k), maxMetadataKeyLength)
+		}
+		if len(v) > maxMetadataValueLength {
+			return fmt.Errorf("metadata value for key %q exceeds maximum length of %d", k, maxMetadataValueLength)
 		}
 	}
 	return nil

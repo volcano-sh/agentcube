@@ -45,6 +45,9 @@ type SandboxInfo struct {
 	ExpiresAt        time.Time           `json:"expiresAt"`
 	MaxExpiresAt     time.Time           `json:"maxExpiresAt,omitempty"`
 	Metadata         map[string]string   `json:"metadata,omitempty"`
+	TemplateID       string              `json:"templateId,omitempty"`
+	EnvdVersion      string              `json:"envdVersion,omitempty"`
+	EnvdAccessToken  string              `json:"envdAccessToken,omitempty"`
 	// IdleTimeout is the per-sandbox idle timeout configured via SessionTimeout on the
 	// AgentRuntime or CodeInterpreter spec. It is stored in the JSON blob so activity
 	// updates can compute the session's idle expiry deadline.

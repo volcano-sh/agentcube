@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"k8s.io/klog/v2"
 
+	"github.com/volcano-sh/agentcube/pkg/router/e2b"
 	"github.com/volcano-sh/agentcube/pkg/store"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c" //nolint:staticcheck // Preserve HTTP/1.1 Upgrade support; net/http.Protocols only supports prior-knowledge h2c.
@@ -40,6 +41,7 @@ type Server struct {
 	httpTransport  *http.Transport // Reusable HTTP transport for connection pooling
 	jwtManager     *JWTManager     // JWT manager for signing requests to sandboxes
 	oidcValidator  *OIDCValidator  // nil when external auth is disabled
+	e2bHandler     *e2b.Handler    // built-in E2B control-plane handler
 }
 
 // NewServer creates a new Router API server instance
@@ -96,6 +98,7 @@ func NewServer(config *Config) (*Server, error) {
 		storeClient:    store.Storage(),
 		httpTransport:  httpTransport,
 		jwtManager:     jwtManager,
+		e2bHandler:     e2b.NewHandler(store.Storage()),
 	}
 
 	// Initialize OIDC validator when issuer URL is configured.
@@ -178,6 +181,11 @@ func (s *Server) setupRoutes() {
 	// Code interpreter invoke requests (support GET/POST, since downstream uses GET for file download)
 	v1.GET("/namespaces/:namespace/code-interpreters/:name/invocations/*path", s.handleCodeInterpreterInvoke)
 	v1.POST("/namespaces/:namespace/code-interpreters/:name/invocations/*path", s.handleCodeInterpreterInvoke)
+
+	// Built-in E2B control-plane routes (disabled when OIDC auth is enabled until E2B API key auth lands)
+	if s.e2bHandler != nil && s.oidcValidator == nil {
+		s.e2bHandler.RegisterRoutes(s.engine)
+	}
 }
 
 func (s *Server) newHTTPServer(addr string) *http.Server {

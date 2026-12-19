@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"k8s.io/klog/v2"
 
@@ -38,6 +39,10 @@ func main() {
 		tlsKey                = flag.String("tls-key", "", "Path to TLS key file for the Router listener")
 		debug                 = flag.Bool("debug", false, "Enable debug mode")
 		maxConcurrentRequests = flag.Int("max-concurrent-requests", 1000, "Maximum number of concurrent requests that a router server can handle (0 = unlimited)")
+
+		// Sandbox connect behavior. With 0 retries the proxy's own dial is the only connect attempt.
+		initialConnectRetryCount    = flag.Int("initial-connect-retry-count", 0, "Times to retry connecting to a sandbox that refuses connections before proxying (0 = no retries)")
+		initialConnectRetryInterval = flag.Duration("initial-connect-retry-interval", 200*time.Millisecond, "Delay between sandbox connect retries, also used as the sandbox dial timeout")
 
 		// mTLS client certificates used by the Router to authenticate with upstream WorkloadManager.
 		// These are distinct from --tls-cert/--tls-key which serve the Router's own HTTPS listener.
@@ -76,17 +81,19 @@ func main() {
 
 	// Create Router API server configuration
 	config := &router.Config{
-		Port:                  *port,
-		Debug:                 *debug,
-		EnableTLS:             *enableTLS,
-		TLSCert:               *tlsCert,
-		TLSKey:                *tlsKey,
-		MaxConcurrentRequests: *maxConcurrentRequests,
-		MTLSConfig:            tlsConfig,
-		JWTIssuerURL:          *jwtIssuerURL,
-		JWTAudience:           *jwtAudience,
-		JWTRoleClaim:          *jwtRoleClaim,
-		JWTRequiredRole:       *jwtRequiredRole,
+		Port:                        *port,
+		Debug:                       *debug,
+		EnableTLS:                   *enableTLS,
+		TLSCert:                     *tlsCert,
+		TLSKey:                      *tlsKey,
+		MaxConcurrentRequests:       *maxConcurrentRequests,
+		InitialConnectRetryCount:    *initialConnectRetryCount,
+		InitialConnectRetryInterval: *initialConnectRetryInterval,
+		MTLSConfig:                  tlsConfig,
+		JWTIssuerURL:                *jwtIssuerURL,
+		JWTAudience:                 *jwtAudience,
+		JWTRoleClaim:                *jwtRoleClaim,
+		JWTRequiredRole:             *jwtRequiredRole,
 	}
 
 	// Create Router API server

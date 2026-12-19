@@ -239,6 +239,13 @@ func (s *Server) waitForUpstreamReachable(ctx context.Context, targetURL *url.UR
 		}
 	}
 
+	// With no retries the first attempt is the proxy's own connect, which has
+	// the same dial timeout (see NewServer) and reports the same errors, so a
+	// separate preflight dial would only connect twice.
+	if retryCount == 0 {
+		return nil
+	}
+
 	var lastErr error
 	for attempt := 0; attempt <= retryCount; attempt++ {
 		dialer := &net.Dialer{Timeout: retryInterval}

@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -280,7 +281,7 @@ func TestValkeyStore_ListExpiredSandboxes(t *testing.T) {
 		"sb-4",
 		"sess-3",
 	}
-	sandboxes, err = c.loadSandboxesBySessionIDs(context.Background(), sessionIDs)
+	sandboxes, _, err = c.loadSandboxesBySessionIDs(context.Background(), sessionIDs)
 	assert.Nil(t, err)
 	assert.Len(t, sandboxes, 3)
 
@@ -290,9 +291,66 @@ func TestValkeyStore_ListExpiredSandboxes(t *testing.T) {
 		"sb-3",
 		"sb-4",
 	}
-	sandboxes, err = c.loadSandboxesBySessionIDs(context.Background(), sessionIDs)
+	sandboxes, _, err = c.loadSandboxesBySessionIDs(context.Background(), sessionIDs)
 	assert.Nil(t, err)
 	assert.Len(t, sandboxes, 0)
+}
+
+func TestValkeyStore_ListSandboxes_OrphanedEntriesDoNotStarveGC(t *testing.T) {
+	ctx := context.Background()
+	c, mr := newValkeyTestClient(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	const limit = 100
+	for i := 0; i < limit; i++ {
+		sessionID := fmt.Sprintf("sess-orphan-%03d", i)
+		assert.NoError(t, c.StoreSandbox(ctx, newTestSandbox("sb-orphan", sessionID, now.Add(-3*time.Hour))))
+		assert.NoError(t, c.UpdateSessionLastActivity(ctx, sessionID, now.Add(-3*time.Hour)))
+		mr.Del(c.sessionKey(sessionID))
+	}
+	assert.NoError(t, c.StoreSandbox(ctx, newTestSandbox("sb-real", "sess-real", now.Add(-2*time.Hour))))
+	assert.NoError(t, c.UpdateSessionLastActivity(ctx, "sess-real", now.Add(-2*time.Hour)))
+
+	expired, err := c.ListExpiredSandboxes(ctx, now, limit)
+	assert.NoError(t, err)
+	assert.Empty(t, expired)
+	for _, key := range []string{c.expiryIndexKey, c.idleExpiryIndexKey} {
+		members, err := mr.ZMembers(key)
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"sess-real"}, members, "index %s", key)
+	}
+
+	expired, err = c.ListExpiredSandboxes(ctx, now, limit)
+	assert.NoError(t, err)
+	if assert.Len(t, expired, 1) {
+		assert.Equal(t, "sess-real", expired[0].SessionID)
+	}
+	inactive, err := c.ListInactiveSandboxes(ctx, now, limit)
+	assert.NoError(t, err)
+	if assert.Len(t, inactive, 1) {
+		assert.Equal(t, "sess-real", inactive[0].SessionID)
+	}
+}
+
+func TestValkeyStore_ListActiveSandboxes_LeavesOrphanedIndexEntries(t *testing.T) {
+	ctx := context.Background()
+	c, mr := newValkeyTestClient(t)
+
+	sb := newTestSandbox("sb-orphan", "sess-orphan", time.Now().Add(time.Hour))
+	sb.OwnerID = "owner-a"
+	assert.NoError(t, c.StoreSandbox(ctx, sb))
+	assert.NoError(t, c.UpdateSessionLastActivity(ctx, "sess-orphan", time.Now()))
+	mr.Del(c.sessionKey("sess-orphan"))
+
+	active, err := c.ListActiveSandboxes(ctx, "owner-a", "")
+	assert.NoError(t, err)
+	assert.Empty(t, active)
+
+	for _, key := range []string{c.expiryIndexKey, c.idleExpiryIndexKey} {
+		members, err := mr.ZMembers(key)
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"sess-orphan"}, members, "index %s", key)
+	}
 }
 
 func TestValkeyStore_ListInactiveSandboxes(t *testing.T) {

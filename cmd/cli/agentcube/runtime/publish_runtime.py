@@ -296,6 +296,9 @@ class PublishRuntime:
 
             result = {
                 **k8s_info,
+                "agent_name": metadata.agent_name,
+                "agent_id": k8s_info["deployment_name"],
+                "agent_endpoint": k8s_info["service_url"],
                 "status": final_status
             }
 

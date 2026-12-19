@@ -1,0 +1,113 @@
+<mxfile host="Electron" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/26.2.15 Chrome/134.0.6998.205 Electron/35.2.1 Safari/537.36" version="26.2.15">
+  <diagram name="第 1 页" id="DT3IpRcDfegvE6dR15pr">
+    <mxGraphModel dx="2220" dy="1317" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-26" value="" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="405" y="480" width="520" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-25" value="" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="380" y="460" width="520" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-2" value="" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="350" y="440" width="520" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-3" value="Worker Node A" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="405" y="460" width="120" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-4" value="Kubernetes Scheduling View" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="380" y="500" width="170" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-6" value="Pod A" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#cce5ff;strokeColor=#36393d;" vertex="1" parent="1">
+          <mxGeometry x="620" y="530" width="80" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-7" value="Pod B" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#cce5ff;strokeColor=#36393d;" vertex="1" parent="1">
+          <mxGeometry x="700" y="530" width="70" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-8" value="Free" style="rounded=0;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;" vertex="1" parent="1">
+          <mxGeometry x="770" y="530" width="70" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-9" value="Placeholder Pod" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="380" y="530" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-10" value="Sandbox Allocation View" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="400.96000000000004" y="600" width="170" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-11" value="VM1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="380.96000000000004" y="630" width="80" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-12" value="VM2" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="460.96000000000004" y="630" width="80" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-13" value="Available" style="rounded=0;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 8;" vertex="1" parent="1">
+          <mxGeometry x="540.96" y="630" width="80" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-27" value="" style="aspect=fixed;sketch=0;html=1;dashed=0;whitespace=wrap;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#2875E2;strokeColor=#ffffff;points=[[0.005,0.63,0],[0.1,0.2,0],[0.9,0.2,0],[0.5,0,0],[0.995,0.63,0],[0.72,0.99,0],[0.5,1,0],[0.28,0.99,0]];shape=mxgraph.kubernetes.icon2;kubernetesLabel=1;prIcon=node" vertex="1" parent="1">
+          <mxGeometry x="360" y="451" width="50" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-45" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-36" target="PZm_uq7zDJ6pu45DZPXI-38">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-46" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-36">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="990" y="300" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="765" y="280" />
+              <mxPoint x="990" y="280" />
+              <mxPoint x="990" y="300" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-36" value="SandboxPool" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="495" y="200" width="540" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-52" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-37" target="PZm_uq7zDJ6pu45DZPXI-9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-37" value="SandboxNode A" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="485" y="300" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-61" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-38" target="PZm_uq7zDJ6pu45DZPXI-26">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-38" value="SandboxNode B" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="690" y="300" width="150" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-39" value="" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#cce5ff;strokeColor=#36393d;" vertex="1" parent="1">
+          <mxGeometry x="970" y="310" width="7" height="7" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-40" value="" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#cce5ff;strokeColor=#36393d;" vertex="1" parent="1">
+          <mxGeometry x="990" y="310" width="7" height="7" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-41" value="" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#cce5ff;strokeColor=#36393d;" vertex="1" parent="1">
+          <mxGeometry x="1010" y="310" width="7" height="7" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-44" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-36" target="PZm_uq7zDJ6pu45DZPXI-37">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-49" value="" style="endArrow=none;dashed=1;html=1;rounded=0;entryX=1;entryY=0;entryDx=0;entryDy=0;exitX=-0.012;exitY=0.915;exitDx=0;exitDy=0;exitPerimeter=0;" edge="1" parent="1" source="PZm_uq7zDJ6pu45DZPXI-11">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="380.96000000000004" y="670" as="sourcePoint" />
+            <mxPoint x="380.96000000000004" y="530" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-51" value="" style="endArrow=none;dashed=1;html=1;rounded=0;entryX=1;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="620.96" y="622.5" as="sourcePoint" />
+            <mxPoint x="620.96" y="527.5" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-65" value="" style="aspect=fixed;sketch=0;html=1;dashed=0;whitespace=wrap;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#2875E2;strokeColor=#ffffff;points=[[0.005,0.63,0],[0.1,0.2,0],[0.9,0.2,0],[0.5,0,0],[0.995,0.63,0],[0.72,0.99,0],[0.5,1,0],[0.28,0.99,0]];shape=mxgraph.kubernetes.icon2;kubernetesLabel=1;prIcon=crd" vertex="1" parent="1">
+          <mxGeometry x="485.96000000000004" y="190" width="30" height="28.8" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-66" value="" style="aspect=fixed;sketch=0;html=1;dashed=0;whitespace=wrap;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#2875E2;strokeColor=#ffffff;points=[[0.005,0.63,0],[0.1,0.2,0],[0.9,0.2,0],[0.5,0,0],[0.995,0.63,0],[0.72,0.99,0],[0.5,1,0],[0.28,0.99,0]];shape=mxgraph.kubernetes.icon2;kubernetesLabel=1;prIcon=crd" vertex="1" parent="1">
+          <mxGeometry x="470.96000000000004" y="290" width="30" height="28.8" as="geometry" />
+        </mxCell>
+        <mxCell id="PZm_uq7zDJ6pu45DZPXI-67" value="" style="aspect=fixed;sketch=0;html=1;dashed=0;whitespace=wrap;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#2875E2;strokeColor=#ffffff;points=[[0.005,0.63,0],[0.1,0.2,0],[0.9,0.2,0],[0.5,0,0],[0.995,0.63,0],[0.72,0.99,0],[0.5,1,0],[0.28,0.99,0]];shape=mxgraph.kubernetes.icon2;kubernetesLabel=1;prIcon=crd" vertex="1" parent="1">
+          <mxGeometry x="680" y="290" width="30" height="28.8" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

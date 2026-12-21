@@ -20,6 +20,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -570,41 +571,51 @@ func TestTokenCache_Remove(t *testing.T) {
 // Note: TestTokenCache_Size removed - it only verified that Size() returns
 // the count of entries, which is trivial getter behavior.
 
-// TestTokenCache_Get_JWTExpiredEvictsEntry is the regression test for
-// https://github.com/volcano-sh/agentcube/issues/375:
-// A cached JWT whose exp claim has passed must NOT be returned as
-// authenticated=true, even when the sliding-window TTL has not yet elapsed.
-func TestTokenCache_Get_JWTExpiredEvictsEntry(t *testing.T) {
-	cache := NewTokenCache(10, 10*time.Minute) // long sliding TTL
+func TestTokenCache_SetSkipsExpiredJWT(t *testing.T) {
+	cache := NewTokenCache(1, time.Minute)
+	cache.Set("valid", true, "alice")
+	cache.Set(createTestJWT(time.Now().Add(-time.Minute).Unix()), true, "bob")
 
-	// Create a JWT that expired 1 minute ago.
-	expiredToken := createTestJWT(time.Now().Add(-time.Minute).Unix())
-
-	cache.Set(expiredToken, true, "alice")
-
-	// A single Get must evict the entry and return found=false.
-	found, authenticated, _ := cache.Get(expiredToken)
-	assert.False(t, found, "expired JWT should not be found in cache")
-	assert.False(t, authenticated, "expired JWT should not be reported as authenticated")
-	assert.Equal(t, 0, cache.Size(), "expired entry should be evicted")
+	found, _, username := cache.Get("valid")
+	assert.True(t, found, "an expired token must not evict a live entry")
+	assert.Equal(t, "alice", username)
 }
 
-// TestTokenCache_RepeatedGetDoesNotResurrectExpiredJWT ensures that multiple
-// Get calls on an already-expired JWT all return found=false. Before the fix
-// an expired-but-active-window entry would continue to be returned on each Get.
-func TestTokenCache_RepeatedGetDoesNotResurrectExpiredJWT(t *testing.T) {
-	cache := NewTokenCache(10, 10*time.Minute) // long sliding TTL
+func TestTokenCache_JWTExpiryOverridesSlidingTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(1, 10*time.Minute)
+		token := createTestJWT(time.Now().Add(time.Minute).Unix())
+		cache.Set(token, true, "alice")
 
-	// A token whose JWT exp is firmly in the past.
-	expiredToken := createTestJWT(time.Now().Add(-2 * time.Minute).Unix())
-	cache.Set(expiredToken, true, "carol")
+		time.Sleep(30 * time.Second)
+		found, authenticated, _ := cache.Get(token)
+		assert.True(t, found && authenticated)
 
-	for i := 0; i < 3; i++ {
-		found, authenticated, _ := cache.Get(expiredToken)
-		assert.False(t, found, "call %d: expired JWT must not be found", i+1)
-		assert.False(t, authenticated, "call %d: expired JWT must not be authenticated", i+1)
-	}
-	assert.Equal(t, 0, cache.Size(), "expired entry must be evicted on first Get")
+		time.Sleep(30 * time.Second)
+		found, authenticated, _ = cache.Get(token)
+		assert.False(t, found)
+		assert.False(t, authenticated)
+		assert.Zero(t, cache.Size())
+	})
+}
+
+func TestTokenCache_MalformedExpiryUsesSlidingTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(1, time.Minute)
+		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":"invalid"}`))
+		token := "header." + payload + ".signature"
+		cache.Set(token, true, "alice")
+
+		time.Sleep(40 * time.Second)
+		found, _, _ := cache.Get(token)
+		assert.True(t, found)
+		time.Sleep(40 * time.Second)
+		found, _, _ = cache.Get(token)
+		assert.True(t, found)
+		time.Sleep(2 * time.Minute)
+		found, _, _ = cache.Get(token)
+		assert.False(t, found)
+	})
 }
 
 func TestTokenCache_NotAuthenticated(t *testing.T) {

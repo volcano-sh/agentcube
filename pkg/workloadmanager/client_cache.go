@@ -244,30 +244,28 @@ func (c *TokenCache) Get(token string) (found bool, authenticated bool, username
 		return false, false, ""
 	}
 
-	// Evict if the sliding-window TTL has elapsed (protects opaque tokens too).
-	if time.Since(entry.lastAccess) > c.ttl {
+	// A cache hit can extend the idle TTL, but never the JWT lifetime.
+	now := time.Now()
+	if now.Sub(entry.lastAccess) > c.ttl || (!entry.tokenExpiry.IsZero() && !now.Before(entry.tokenExpiry)) {
 		c.lruList.Remove(entry.element)
 		delete(c.cache, token)
 		return false, false, ""
 	}
 
-	// Hard expiry: if the JWT carries an exp claim, honor it regardless of
-	// how recently the token was used. This prevents a continuously-used token
-	// from staying cached as authenticated after the JWT has expired.
-	if !entry.tokenExpiry.IsZero() && time.Now().After(entry.tokenExpiry) {
-		c.lruList.Remove(entry.element)
-		delete(c.cache, token)
-		return false, false, ""
-	}
-
-	// Move to front on access for proper LRU ordering and sliding TTL.
-	entry.lastAccess = time.Now()
+	entry.lastAccess = now
 	c.lruList.MoveToFront(entry.element)
 	return true, entry.authenticated, entry.username
 }
 
 // Set stores a token validation result in cache
 func (c *TokenCache) Set(token string, authenticated bool, username string) {
+	expiry := parseJWTExpiry(token)
+	if !expiry.IsZero() && !time.Now().Before(expiry) {
+		// An expired token must not displace a live entry.
+		c.Remove(token)
+		return
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -277,7 +275,7 @@ func (c *TokenCache) Set(token string, authenticated bool, username string) {
 		entry.authenticated = authenticated
 		entry.username = username
 		entry.lastAccess = time.Now()
-		entry.tokenExpiry = parseJWTExpiry(token)
+		entry.tokenExpiry = expiry
 		c.lruList.MoveToFront(entry.element)
 		return
 	}
@@ -293,7 +291,7 @@ func (c *TokenCache) Set(token string, authenticated bool, username string) {
 		authenticated: authenticated,
 		username:      username,
 		lastAccess:    time.Now(),
-		tokenExpiry:   parseJWTExpiry(token),
+		tokenExpiry:   expiry,
 	}
 	entry.element = c.lruList.PushFront(entry)
 	c.cache[token] = entry

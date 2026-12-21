@@ -30,7 +30,7 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 )
 
-// Exercise the same deadline contract against both storage backends.
+// Exercise the same deadline contract against both store types.
 func TestIdleExpiry(t *testing.T) {
 	backends := map[string]func(*testing.T) (Store, *miniredis.Miniredis){
 		"redis": func(t *testing.T) (Store, *miniredis.Miniredis) {

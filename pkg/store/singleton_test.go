@@ -69,9 +69,10 @@ func TestInitStore(t *testing.T) {
 		// Set env with mixed case to test strings.ToLower
 		t.Setenv("STORE_TYPE", "Valkey")
 
-		// Mock initValkeyStore to return a successful redis provider
-		patches := gomonkey.ApplyFunc(initValkeyStore, func() (*valkeyStore, error) {
-			return &valkeyStore{}, nil
+		// Mock initValkeyStore to return a successful provider
+		valkeyProvider := &redisStore{}
+		patches := gomonkey.ApplyFunc(initValkeyStore, func() (*redisStore, error) {
+			return valkeyProvider, nil
 		})
 		defer patches.Reset()
 
@@ -80,7 +81,7 @@ func TestInitStore(t *testing.T) {
 
 		// Assert results
 		assert.NoErrorf(t, err, "initStore should not return error, but go %v", err)
-		assert.IsType(t, &valkeyStore{}, provider, "provider should be valkey instance")
+		assert.Same(t, valkeyProvider, provider, "provider should come from initValkeyStore")
 	})
 
 	// Scenario 4: STORE_TYPE set to "mysql" (unsupported), return error
@@ -129,7 +130,7 @@ func TestInitStore(t *testing.T) {
 
 		// Mock initValkeyStore to return error
 		expectedErr := assert.AnError
-		patches := gomonkey.ApplyFunc(initValkeyStore, func() (*valkeyStore, error) {
+		patches := gomonkey.ApplyFunc(initValkeyStore, func() (*redisStore, error) {
 			return nil, expectedErr
 		})
 		defer patches.Reset()

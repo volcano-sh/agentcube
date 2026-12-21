@@ -37,14 +37,15 @@ var (
 
 // Storage get store singleton
 // support Redis, Valkey, Redis as default, can be setting by env STORE_TYPE
+// Both store types share one implementation and only read different env vars.
 // --- redis STORE_TYPE environments ---
 // REDIS_ADDR:     redis address, required
 // REDIS_PASSWORD: redis password, required
 // --- valkey STORE_TYPE environments ---
-// VALKEY_ADDR:          valkey address, required
+// VALKEY_ADDR:          valkey address, or comma-separated cluster addresses, required
 // VALKEY_PASSWORD:      valkey password, required
-// VALKEY_DISABLE_CACHE: disable valkey client cache, optional
-// VALKEY_FORCE_SINGLE:  force setting valkey single mode, optional
+// VALKEY_DISABLE_CACHE: ignored, kept for compatibility
+// VALKEY_FORCE_SINGLE:  use only the first VALKEY_ADDR address, optional
 func Storage() Store {
 	initStoreOnce.Do(func() {
 		err := initStore()

@@ -445,3 +445,58 @@ func TestRedisStore_ListActiveSandboxes(t *testing.T) {
 	_, err = c.ListActiveSandboxes(ctx, "", "")
 	assert.Error(t, err)
 }
+
+func TestListExpiredSandboxes_OrdersByExpiry(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newTestRedisClient(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	assert.NoError(t, c.StoreSandbox(ctx, newTestSandbox("sb-1", "sess-1", now.Add(-1*time.Hour))))
+	assert.NoError(t, c.StoreSandbox(ctx, newTestSandbox("sb-2", "sess-2", now.Add(-3*time.Hour))))
+	assert.NoError(t, c.StoreSandbox(ctx, newTestSandbox("sb-3", "sess-3", now.Add(-2*time.Hour))))
+
+	list, err := c.ListExpiredSandboxes(ctx, now, 10)
+	assert.NoError(t, err)
+	assert.Len(t, list, 3)
+	assert.Equal(t, "sess-2", list[0].SessionID)
+	assert.Equal(t, "sess-3", list[1].SessionID)
+	assert.Equal(t, "sess-1", list[2].SessionID)
+
+	list, err = c.ListExpiredSandboxes(ctx, now, 1)
+	assert.NoError(t, err)
+	assert.Len(t, list, 1)
+	assert.Equal(t, "sess-2", list[0].SessionID)
+}
+
+func TestRedisStore_DeleteSandboxRemovesIndexEntries(t *testing.T) {
+	ctx := context.Background()
+	c, mr := newTestRedisClient(t)
+
+	sb := newTestSandbox("sb-1", "sess-1", time.Now().Add(time.Hour))
+	sb.OwnerID = "owner-a"
+	assert.NoError(t, c.StoreSandbox(ctx, sb))
+
+	// StoreSandbox leaves the session out of the idle index until it is ready.
+	_, err := mr.ZScore(c.expiryIndexKey, "sess-1")
+	assert.NoError(t, err)
+	_, err = mr.ZScore(c.idleExpiryIndexKey, "sess-1")
+	assert.ErrorIs(t, err, miniredis.ErrKeyNotFound)
+
+	assert.NoError(t, c.UpdateSessionLastActivity(ctx, "sess-1", time.Now()))
+	_, err = mr.ZScore(c.idleExpiryIndexKey, "sess-1")
+	assert.NoError(t, err)
+
+	assert.NoError(t, c.DeleteSandboxBySessionID(ctx, "sess-1"))
+
+	_, err = c.GetSandboxBySessionID(ctx, "sess-1")
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = mr.ZScore(c.expiryIndexKey, "sess-1")
+	assert.ErrorIs(t, err, miniredis.ErrKeyNotFound)
+	_, err = mr.ZScore(c.idleExpiryIndexKey, "sess-1")
+	assert.ErrorIs(t, err, miniredis.ErrKeyNotFound)
+	assert.False(t, mr.Exists(ownerSessionsKey("owner-a")))
+
+	// Deleting a missing session is not an error.
+	assert.NoError(t, c.DeleteSandboxBySessionID(ctx, "sess-missing"))
+}

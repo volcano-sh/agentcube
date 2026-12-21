@@ -270,7 +270,9 @@ class CodeInterpreterDataPlaneClient:
                 headers["Authorization"] = f"Bearer {self._auth.get_token()}"
 
             self.logger.debug(f"Uploading file {local_path} to {remote_path}")
-            resp = self.session.post(url, files=files, data=data, headers=headers, timeout=self.timeout)
+            resp = self.session.post(
+                url, files=files, data=data, headers=headers, timeout=(self.connect_timeout, self.timeout)
+            )
             self._raise_for_status(resp)
 
     def download_file(self, remote_path: str, local_path: str) -> None:

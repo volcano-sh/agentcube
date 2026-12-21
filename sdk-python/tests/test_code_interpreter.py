@@ -289,6 +289,28 @@ class TestCodeInterpreterDataPlaneSessionErrors(unittest.TestCase):
         self.assertEqual(client.session_id, "active-session")
 
 
+class TestCodeInterpreterDataPlaneUpload(unittest.TestCase):
+    def test_upload_file_respects_connect_and_read_timeouts(self):
+        from agentcube.clients.code_interpreter_data_plane import CodeInterpreterDataPlaneClient
+
+        client = CodeInterpreterDataPlaneClient(
+            session_id="active-session",
+            base_url="http://router/invocations/",
+            connect_timeout=1.5,
+            timeout=45,
+        )
+        self.addCleanup(client.close)
+        with patch.object(client.session, "send") as send, tempfile.TemporaryDirectory() as tmp:
+            local_path = os.path.join(tmp, "local.txt")
+            with open(local_path, "wb") as source:
+                source.write(b"sample")
+            send.return_value.status_code = 200
+            client.upload_file(local_path, "remote.txt")
+
+        send.assert_called_once()
+        self.assertEqual(send.call_args.kwargs["timeout"], (1.5, 45))
+
+
 class TestCodeInterpreterDataPlaneDownloadPath(unittest.TestCase):
     @patch('agentcube.clients.code_interpreter_data_plane.create_session')
     def test_download_file_encodes_remote_path(self, mock_create_session):

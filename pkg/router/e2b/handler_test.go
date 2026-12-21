@@ -98,12 +98,14 @@ func TestHandler_Health(t *testing.T) {
 }
 
 func TestHandler_GetSandbox(t *testing.T) {
-	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	now := time.Now()
 	sb := makeE2BSandbox("sess-1", now.Add(-1*time.Minute), now.Add(5*time.Minute))
+	sb.Metadata = map[string]string{"project": "demo"}
 
 	st := &fakeStore{
 		byID: map[string]*types.SandboxInfo{
-			"sess-1": sb,
+			"sess-1":  sb,
+			"expired": makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute)),
 		},
 	}
 	engine := newTestEngine(st)
@@ -123,13 +125,16 @@ func TestHandler_GetSandbox(t *testing.T) {
 	// Verify raw JSON contract required by E2B SDK (nullable fields must be present).
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+	assert.Equal(t, map[string]any{"project": "demo"}, raw["metadata"])
 	for _, key := range []string{"pausedRetentionSeconds", "expiresAt"} {
 		val, exists := raw[key]
 		assert.True(t, exists, "missing required JSON key %q", key)
 		assert.Nil(t, val, "expected %q to be null for running sandbox", key)
 	}
 
-	w = httptest.NewRecorder()
-	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/does-not-exist", nil))
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	for _, id := range []string{"does-not-exist", "expired"} {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/"+id, nil))
+		assert.Equal(t, http.StatusNotFound, w.Code, id)
+	}
 }

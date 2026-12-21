@@ -56,6 +56,8 @@ type SandboxDetail struct {
 	EnvdAccessToken        string     `json:"envdAccessToken,omitempty"`
 	PausedRetentionSeconds *int       `json:"pausedRetentionSeconds"`
 	ExpiresAt              *time.Time `json:"expiresAt"`
+
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // Handler serves the E2B control-plane HTTP API.
@@ -96,7 +98,7 @@ func (h *Handler) handleGetSandbox(c *gin.Context) {
 		return
 	}
 
-	if sb == nil {
+	if sb == nil || !sb.ExpiresAt.After(time.Now()) {
 		respondError(c, http.StatusNotFound, "sandbox not found")
 		return
 	}
@@ -107,6 +109,7 @@ func (h *Handler) handleGetSandbox(c *gin.Context) {
 func toSandboxDetail(sb *types.SandboxInfo) SandboxDetail {
 	return SandboxDetail{
 		TemplateID:      sb.TemplateID,
+		Metadata:        sb.Metadata,
 		SandboxID:       sb.SessionID,
 		ClientID:        defaultClientID,
 		StartedAt:       sb.CreatedAt.UTC(),

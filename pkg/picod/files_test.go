@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseFileMode(t *testing.T) {
@@ -380,6 +381,36 @@ func TestHandleJSONBase64Upload_Content(t *testing.T) {
 			}
 			assert.NoError(t, readErr)
 			assert.Equal(t, tt.expectedData, string(data))
+		})
+	}
+}
+
+func TestDownloadFileHandler_IndexHTML(t *testing.T) {
+	server := &Server{workspaceDir: t.TempDir()}
+	const content = "<h1>Report</h1>"
+	require.NoError(t, os.WriteFile(filepath.Join(server.workspaceDir, "index.html"), []byte(content), 0600))
+
+	router := gin.New()
+	router.GET("/api/files/*path", server.DownloadFileHandler)
+	for _, tt := range []struct {
+		name, byteRange string
+		status          int
+		body            string
+	}{
+		{"full download", "", http.StatusOK, content},
+		{"partial download", "bytes=4-9", http.StatusPartialContent, "Report"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/files/index.html", nil)
+			if tt.byteRange != "" {
+				req.Header.Set("Range", tt.byteRange)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			assert.Equal(t, tt.status, w.Code)
+			assert.Equal(t, tt.body, w.Body.String())
+			assert.Equal(t, `attachment; filename="index.html"`, w.Header().Get("Content-Disposition"))
 		})
 	}
 }

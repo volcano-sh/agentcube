@@ -257,20 +257,29 @@ func (s *Server) DownloadFileHandler(c *gin.Context) {
 		return
 	}
 
-	fileInfo, err := os.Stat(safePath)
+	file, err := os.Open(safePath)
 	if err != nil {
-		klog.Errorf("DownloadFileHandler: file stat failed for %q: %v", safePath, err)
+		klog.Errorf("DownloadFileHandler: file open failed for %q: %v", safePath, err)
 		if os.IsNotExist(err) {
 			c.JSON(http.StatusNotFound, gin.H{
 				"error": "File not found",
 				"code":  http.StatusNotFound,
 			})
+		} else if os.IsPermission(err) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Permission denied", "code": http.StatusForbidden})
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": fmt.Sprintf("Failed to get file info: %v", err),
-				"code":  http.StatusInternalServerError,
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to open file", "code": http.StatusInternalServerError})
 		}
+		return
+	}
+	defer file.Close()
+
+	fileInfo, err := file.Stat()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": fmt.Sprintf("Failed to get file info: %v", err),
+			"code":  http.StatusInternalServerError,
+		})
 		return
 	}
 
@@ -294,7 +303,8 @@ func (s *Server) DownloadFileHandler(c *gin.Context) {
 	c.Header("Content-Transfer-Encoding", "binary")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filepath.Base(safePath)))
 	c.Header("Content-Type", contentType)
-	c.File(safePath)
+	// ServeFile redirects /index.html to its directory, even for attachments.
+	http.ServeContent(c.Writer, c.Request, fileInfo.Name(), fileInfo.ModTime(), file)
 }
 
 // FileEntry defines a single file entry in the list response

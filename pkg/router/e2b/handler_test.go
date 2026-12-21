@@ -102,10 +102,14 @@ func TestHandler_GetSandbox(t *testing.T) {
 	sb := makeE2BSandbox("sess-1", now.Add(-1*time.Minute), now.Add(5*time.Minute))
 	sb.Metadata = map[string]string{"project": "demo"}
 
+	creating := makeE2BSandbox("creating", now, now.Add(5*time.Minute))
+	creating.Status = "creating"
+
 	st := &fakeStore{
 		byID: map[string]*types.SandboxInfo{
-			"sess-1":  sb,
-			"expired": makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute)),
+			"sess-1":   sb,
+			"creating": creating,
+			"expired":  makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute)),
 		},
 	}
 	engine := newTestEngine(st)
@@ -132,7 +136,7 @@ func TestHandler_GetSandbox(t *testing.T) {
 		assert.Nil(t, val, "expected %q to be null for running sandbox", key)
 	}
 
-	for _, id := range []string{"does-not-exist", "expired"} {
+	for _, id := range []string{"does-not-exist", "expired", "creating"} {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/"+id, nil))
 		assert.Equal(t, http.StatusNotFound, w.Code, id)

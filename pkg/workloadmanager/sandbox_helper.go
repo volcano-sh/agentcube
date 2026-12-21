@@ -35,7 +35,7 @@ const (
 	defaultSandboxReadyProbeInterval = 1 * time.Second
 	defaultSandboxReadyDialTimeout   = 1 * time.Second
 
-	sandboxStatusReady    = "ready"
+	sandboxStatusReady    = types.SandboxStatusReady
 	sandboxStatusNotReady = "not-ready"
 )
 

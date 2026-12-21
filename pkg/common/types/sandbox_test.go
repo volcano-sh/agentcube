@@ -27,6 +27,29 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+func TestSandboxInfo_IsActive(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name      string
+		status    string
+		expiresAt time.Time
+		want      bool
+	}{
+		{name: "ready and unexpired", status: SandboxStatusReady, expiresAt: now.Add(time.Second), want: true},
+		{name: "ready at expiry", status: SandboxStatusReady, expiresAt: now, want: false},
+		{name: "ready and expired", status: SandboxStatusReady, expiresAt: now.Add(-time.Second), want: false},
+		{name: "creating", status: "creating", expiresAt: now.Add(time.Hour), want: false},
+		{name: "not ready", status: "not-ready", expiresAt: now.Add(time.Hour), want: false},
+		{name: "empty status", expiresAt: now.Add(time.Hour), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sandbox := SandboxInfo{Status: tt.status, ExpiresAt: tt.expiresAt}
+			assert.Equal(t, tt.want, sandbox.IsActive(now))
+		})
+	}
+}
+
 func TestSandboxInfo_IdleExpiryTime(t *testing.T) {
 	createdAt := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
 	activityAt := createdAt.Add(time.Hour)

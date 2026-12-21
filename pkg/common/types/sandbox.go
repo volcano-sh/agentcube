@@ -26,6 +26,8 @@ import (
 // DefaultSandboxIdleTimeout is used when a session has no configured idle timeout.
 const DefaultSandboxIdleTimeout = 15 * time.Minute
 
+const SandboxStatusReady = "ready"
+
 const (
 	maxMetadataEntries     = 64
 	maxMetadataKeyLength   = 128
@@ -55,6 +57,10 @@ type SandboxInfo struct {
 	// a raw nanosecond integer, making the persisted JSON unambiguous.
 	IdleTimeout metav1.Duration `json:"idleTimeout,omitempty"`
 	Status      string          `json:"status"`
+}
+
+func (s *SandboxInfo) IsActive(now time.Time) bool {
+	return s.Status == SandboxStatusReady && s.ExpiresAt.After(now)
 }
 
 // IdleExpiryTime returns the deadline for activity at the given time.

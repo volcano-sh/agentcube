@@ -98,7 +98,7 @@ func (h *Handler) handleGetSandbox(c *gin.Context) {
 		return
 	}
 
-	if sb == nil || !sb.ExpiresAt.After(time.Now()) {
+	if sb == nil || !sb.IsActive(time.Now()) {
 		respondError(c, http.StatusNotFound, "sandbox not found")
 		return
 	}

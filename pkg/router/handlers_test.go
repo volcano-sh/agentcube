@@ -28,12 +28,14 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/volcano-sh/agentcube/pkg/api"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
+	"github.com/volcano-sh/agentcube/pkg/store"
 )
 
 func init() {
@@ -216,6 +218,105 @@ func TestHandleInvoke_ErrorPaths(t *testing.T) {
 				t.Fatalf("expected error code %q, got %q", tt.expectedErrorCode, response["code"])
 			}
 			t.Logf("Response body: %s", w.Body.String())
+		})
+	}
+}
+
+func TestHandleInvoke_SessionActivity(t *testing.T) {
+	setupEnv()
+	defer teardownEnv()
+
+	rejected := fmt.Errorf("UpdateSessionLastActivity: %w", store.ErrNotFound)
+	tests := []struct {
+		name              string
+		activityErrs      []error
+		expectedCode      int
+		expectedErrorCode string
+		expectForwarded   bool
+	}{
+		{
+			name:            "live session is forwarded",
+			expectedCode:    http.StatusOK,
+			expectForwarded: true,
+		},
+		{
+			name:              "expired or missing session is rejected before forwarding",
+			activityErrs:      []error{rejected},
+			expectedCode:      http.StatusNotFound,
+			expectedErrorCode: api.SessionNotFoundCode,
+		},
+		{
+			name:            "transient store error does not block the request",
+			activityErrs:    []error{errors.New("connection refused")},
+			expectedCode:    http.StatusOK,
+			expectForwarded: true,
+		},
+		{
+			name:            "post-forward update stays best-effort",
+			activityErrs:    []error{nil, rejected},
+			expectedCode:    http.StatusOK,
+			expectForwarded: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var forwarded atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				forwarded.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer upstream.Close()
+
+			server, err := NewServer(&Config{Port: "8080"})
+			if err != nil {
+				t.Fatalf("Failed to create server: %v", err)
+			}
+			server.sessionManager = &mockSessionManager{sandbox: &types.SandboxInfo{
+				SessionID:   "test-session",
+				EntryPoints: []types.SandboxEntryPoint{{Endpoint: upstream.URL, Path: "/test"}},
+			}}
+			storeClient := &fakeStoreClient{activityErrs: tt.activityErrs}
+			server.storeClient = storeClient
+
+			routerServer := httptest.NewServer(server.engine)
+			defer routerServer.Close()
+			req, err := http.NewRequest(http.MethodPost, routerServer.URL+"/v1/namespaces/default/agent-runtimes/test-agent/invocations/test", nil)
+			if err != nil {
+				t.Fatalf("build request: %v", err)
+			}
+			req.Header.Set("x-agentcube-session-id", "test-session")
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			if err != nil {
+				t.Fatalf("send request: %v", err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.expectedCode {
+				t.Fatalf("expected status %d, got %d", tt.expectedCode, resp.StatusCode)
+			}
+			if tt.expectedErrorCode != "" {
+				var response map[string]string
+				if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+					t.Fatalf("decode response: %v", err)
+				}
+				if response["code"] != tt.expectedErrorCode {
+					t.Fatalf("expected error code %q, got %q", tt.expectedErrorCode, response["code"])
+				}
+			}
+			// Close waits for the handler to return, so the post-forward
+			// update has run before the counters are read.
+			routerServer.Close()
+			if got := forwarded.Load() == 1; got != tt.expectForwarded {
+				t.Fatalf("expected forwarded=%v, upstream got %d requests", tt.expectForwarded, forwarded.Load())
+			}
+			wantCalls := 1
+			if tt.expectForwarded {
+				wantCalls = 2
+			}
+			if storeClient.activityCalls != wantCalls {
+				t.Fatalf("expected %d activity updates, got %d", wantCalls, storeClient.activityCalls)
+			}
 		})
 	}
 }

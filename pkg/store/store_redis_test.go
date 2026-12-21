@@ -75,7 +75,7 @@ func newTestSandbox(id string, sessionID string, expiresAt time.Time) *types.San
 		SessionID:   sessionID,
 		CreatedAt:   time.Now().UTC(),
 		ExpiresAt:   expiresAt,
-		Status:      "running",
+		Status:      types.SandboxStatusReady,
 	}
 }
 

@@ -250,8 +250,10 @@ func (rs *redisStore) DeleteSandboxBySessionID(ctx context.Context, sessionID st
 
 var updateSandboxExpiryScript = redisv9.NewScript(updateSandboxExpiryLua)
 
-// UpdateSandboxExpiry atomically verifies that the session has not expired
-// and updates ExpiresAt on the stored sandbox and its expiry index.
+// UpdateSandboxExpiry atomically verifies that the session is ready and has not
+// passed its hard or idle deadline, then updates ExpiresAt on the stored sandbox
+// and its expiry index. It returns ErrNotFound when the session is missing, not
+// ready, or expired.
 func (rs *redisStore) UpdateSandboxExpiry(ctx context.Context, sessionID string, expiresAt time.Time, extendOnly bool) (*types.SandboxInfo, error) {
 	if sessionID == "" {
 		return nil, errors.New("UpdateSandboxExpiry: sessionID is empty")
@@ -269,7 +271,7 @@ func (rs *redisStore) UpdateSandboxExpiry(ctx context.Context, sessionID string,
 	updatedJSON, err := updateSandboxExpiryScript.Run(
 		ctx,
 		rs.cli,
-		[]string{rs.sessionKey(sessionID), rs.expiryIndexKey},
+		[]string{rs.sessionKey(sessionID), rs.expiryIndexKey, rs.idleExpiryIndexKey},
 		sessionID,
 		nowUTC.Unix(),
 		expiresUTC.Unix(),
@@ -349,6 +351,39 @@ func (rs *redisStore) ListInactiveSandboxes(ctx context.Context, before time.Tim
 	return rs.loadSandboxesBySessionIDs(ctx, ids)
 }
 
+// IsSessionExpired reports whether the session has passed its hard or idle
+// deadline at the given time. A session without a hard deadline in the index
+// is treated as expired, since it has already been removed.
+func (rs *redisStore) IsSessionExpired(ctx context.Context, sessionID string, now time.Time) (bool, error) {
+	pipe := rs.cli.Pipeline()
+	expiryCmd := pipe.ZScore(ctx, rs.expiryIndexKey, sessionID)
+	idleCmd := pipe.ZScore(ctx, rs.idleExpiryIndexKey, sessionID)
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redisv9.Nil) {
+		return false, fmt.Errorf("IsSessionExpired: read deadlines for session %s: %w", sessionID, err)
+	}
+
+	nowScore := float64(now.Unix())
+	expiry, err := expiryCmd.Result()
+	if errors.Is(err, redisv9.Nil) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("IsSessionExpired: read expiry for session %s: %w", sessionID, err)
+	}
+	if expiry <= nowScore {
+		return true, nil
+	}
+
+	idle, err := idleCmd.Result()
+	if errors.Is(err, redisv9.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("IsSessionExpired: read idle expiry for session %s: %w", sessionID, err)
+	}
+	return idle <= nowScore, nil
+}
+
 // Close releases all resources held by the redis store.
 func (rs *redisStore) Close() error {
 	return rs.cli.Close()
@@ -356,7 +391,9 @@ func (rs *redisStore) Close() error {
 
 var updateSessionIdleExpiryScript = redisv9.NewScript(updateSessionIdleExpiryLua)
 
-// UpdateSessionLastActivity advances the idle expiry score for an existing session.
+// UpdateSessionLastActivity advances the idle expiry score for a live session.
+// It returns ErrNotFound when the session is missing, not ready, or already past
+// its hard or idle deadline.
 func (rs *redisStore) UpdateSessionLastActivity(ctx context.Context, sessionID string, at time.Time) error {
 	if err := validateSessionActivity(sessionID, at); err != nil {
 		return fmt.Errorf("UpdateSessionLastActivity: %w", err)
@@ -366,7 +403,8 @@ func (rs *redisStore) UpdateSessionLastActivity(ctx context.Context, sessionID s
 		return fmt.Errorf("UpdateSessionLastActivity: session %s: %w", sessionID, err)
 	}
 	result, err := updateSessionIdleExpiryScript.Run(ctx, rs.cli,
-		[]string{rs.sessionKey(sessionID), rs.idleExpiryIndexKey}, sessionID, sandbox.IdleExpiryTime(at).Unix()).Int64()
+		[]string{rs.sessionKey(sessionID), rs.idleExpiryIndexKey, rs.expiryIndexKey},
+		sessionID, sandbox.IdleExpiryTime(at).Unix(), time.Now().Unix()).Int64()
 	if err != nil {
 		return fmt.Errorf("UpdateSessionLastActivity: update deadline for session %s: %w", sessionID, err)
 	}

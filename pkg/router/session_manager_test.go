@@ -51,6 +51,10 @@ type fakeStoreClient struct {
 	lastSessionID  string
 	lastContextNil bool
 	pingErr        error
+	// activityErrs holds the errors returned by successive
+	// UpdateSessionLastActivity calls; calls past its end return nil.
+	activityErrs  []error
+	activityCalls int
 }
 
 func (f *fakeStoreClient) GetSandboxBySessionID(ctx context.Context, sessionID string) (*types.SandboxInfo, error) {
@@ -89,7 +93,15 @@ func (f *fakeStoreClient) ListActiveSandboxes(_ context.Context, _ string, _ str
 }
 
 func (f *fakeStoreClient) UpdateSessionLastActivity(_ context.Context, _ string, _ time.Time) error {
+	f.activityCalls++
+	if f.activityCalls <= len(f.activityErrs) {
+		return f.activityErrs[f.activityCalls-1]
+	}
 	return nil
+}
+
+func (f *fakeStoreClient) IsSessionExpired(_ context.Context, _ string, _ time.Time) (bool, error) {
+	return false, nil
 }
 
 func (f *fakeStoreClient) StoreSandbox(_ context.Context, _ *types.SandboxInfo) error {

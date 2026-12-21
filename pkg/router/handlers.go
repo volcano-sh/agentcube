@@ -18,6 +18,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/volcano-sh/agentcube/pkg/api"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
+	"github.com/volcano-sh/agentcube/pkg/store"
 )
 
 // handleHealthLive handles liveness probe
@@ -77,8 +79,16 @@ func (s *Server) handleInvoke(c *gin.Context, namespace, name, path, kind string
 		return
 	}
 
-	// Update session activity in store when receiving request
+	// Update session activity in store when receiving request. The store rejects
+	// sessions that are missing, not ready, or already expired, so they are not
+	// revived while GC may be deleting them. Other store errors are transient and
+	// do not block the request.
 	if err := s.storeClient.UpdateSessionLastActivity(c.Request.Context(), sandbox.SessionID, time.Now()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			klog.V(2).Infof("Rejecting request for expired or missing session %s", sandbox.SessionID)
+			s.handleGetSandboxError(c, api.NewSessionNotFoundError(sandbox.SessionID))
+			return
+		}
 		klog.Warningf("Failed to update sandbox with session-id %s last activity for request: %v", sandbox.SessionID, err)
 	}
 

@@ -66,6 +66,9 @@ func (f *fakeStore) ListInactiveSandboxes(_ context.Context, _ time.Time, _ int6
 func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, _ string, _ time.Time) error {
 	return nil
 }
+func (f *fakeStore) IsSessionExpired(_ context.Context, _ string, _ time.Time) (bool, error) {
+	return false, nil
+}
 func (f *fakeStore) Close() error { return nil }
 
 func newTestEngine(st store.Store) *gin.Engine {

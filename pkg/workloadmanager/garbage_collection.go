@@ -90,6 +90,17 @@ func (gc *garbageCollector) once() {
 	errs := make([]error, 0, len(gcSandboxes))
 	// delete sandboxes
 	for _, gcSandbox := range gcSandboxes {
+		// The candidate lists are a snapshot. Check again right before deleting,
+		// and skip the session if it is no longer expired.
+		expired, err := gc.storeClient.IsSessionExpired(ctx, gcSandbox.SessionID, time.Now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !expired {
+			klog.Infof("garbage collector skipped session %s, it is no longer expired", gcSandbox.SessionID)
+			continue
+		}
 		if gcSandbox.Kind == types.SandboxClaimsKind {
 			err = deleteSandboxClaim(ctx, gc.k8sClient.dynamicClient, gcSandbox.SandboxNamespace, gcSandbox.Name)
 		} else {

@@ -64,13 +64,7 @@ func newTestRedisClient(t *testing.T) (*redisStore, *miniredis.Miniredis) {
 	t.Helper()
 
 	mr := miniredis.RunT(t)
-	rs := &redisStore{
-		cli:                redisv9.NewClient(&redisv9.Options{Addr: mr.Addr()}),
-		sessionPrefix:      "session:",
-		expiryIndexKey:     "sandbox:expiry",
-		idleExpiryIndexKey: "session:idle_expiry",
-	}
-	return rs, mr
+	return newRedisStore(redisv9.NewClient(&redisv9.Options{Addr: mr.Addr()})), mr
 }
 
 func newTestSandbox(id string, sessionID string, expiresAt time.Time) *types.SandboxInfo {

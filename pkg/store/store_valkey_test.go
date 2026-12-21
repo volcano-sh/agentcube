@@ -101,6 +101,28 @@ func TestMakeValkeyOptions(t *testing.T) {
 		assert.Len(t, opts.Addrs, 2)
 	})
 
+	t.Run("addresses are trimmed", func(t *testing.T) {
+		t.Setenv("VALKEY_ADDR", " 127.0.0.1:6379 , 127.0.0.1:6380")
+		t.Setenv("VALKEY_PASSWORD", "test_pwd")
+
+		opts, err := makeValkeyOptions()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"127.0.0.1:6379", "127.0.0.1:6380"}, opts.Addrs)
+	})
+
+	for _, addr := range []string{",127.0.0.1:6379", "127.0.0.1:6379,", "127.0.0.1:6379, ,127.0.0.1:6380", " "} {
+		t.Run("empty address is rejected: "+addr, func(t *testing.T) {
+			t.Setenv("VALKEY_ADDR", addr)
+			t.Setenv("VALKEY_PASSWORD", "test_pwd")
+			t.Setenv("VALKEY_FORCE_SINGLE", "true")
+
+			opts, err := makeValkeyOptions()
+			assert.Nil(t, opts)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "contains an empty address")
+		})
+	}
+
 	t.Run("VALKEY_DISABLE_CACHE is accepted", func(t *testing.T) {
 		t.Setenv("VALKEY_ADDR", "127.0.0.1:6379")
 		t.Setenv("VALKEY_PASSWORD", "test_pwd")

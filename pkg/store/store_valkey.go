@@ -52,8 +52,18 @@ func makeValkeyOptions() (*redisv9.UniversalOptions, error) {
 		return nil, fmt.Errorf("VALKEY_PASSWORD is required but not set")
 	}
 
+	// go-redis falls back to localhost:6379 for an empty address, so reject
+	// empty entries instead of connecting somewhere unexpected.
+	addrs := strings.Split(valkeyAddr, ",")
+	for i, addr := range addrs {
+		addrs[i] = strings.TrimSpace(addr)
+		if addrs[i] == "" {
+			return nil, fmt.Errorf("VALKEY_ADDR %q contains an empty address", valkeyAddr)
+		}
+	}
+
 	opts := &redisv9.UniversalOptions{
-		Addrs:    strings.Split(valkeyAddr, ","),
+		Addrs:    addrs,
 		Password: valkeyPassword,
 	}
 	if envBool("VALKEY_FORCE_SINGLE") {

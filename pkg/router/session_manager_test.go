@@ -50,6 +50,7 @@ type fakeStoreClient struct {
 	called         bool
 	lastSessionID  string
 	lastContextNil bool
+	pingErr        error
 }
 
 func (f *fakeStoreClient) GetSandboxBySessionID(ctx context.Context, sessionID string) (*types.SandboxInfo, error) {
@@ -96,7 +97,7 @@ func (f *fakeStoreClient) StoreSandbox(_ context.Context, _ *types.SandboxInfo) 
 }
 
 func (f *fakeStoreClient) Ping(_ context.Context) error {
-	return nil
+	return f.pingErr
 }
 
 func (f *fakeStoreClient) ListExpiredSandboxes(_ context.Context, _ time.Time, _ int64) ([]*types.SandboxInfo, error) {

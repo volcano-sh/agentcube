@@ -151,7 +151,19 @@ def _call_with_session_recovery(
             meta["hint"] = (
                 "Old session expired or missing; new sandbox below. "
             )
-            out = op(client)
+            try:
+                out = op(client)
+            except Exception:
+                # The caller never gets this session_id back, so stop the new
+                # sandbox instead of leaving it cached until it times out.
+                if session_reuse:
+                    if client.session_id:
+                        _drop_session_cache(client.session_id)
+                    try:
+                        client.stop()
+                    except Exception:
+                        pass
+                raise
             return out, meta, client.session_id or ""
     except CommandExecutionError as exc:
         # Expected sandbox failures must remain visible to MCP clients.

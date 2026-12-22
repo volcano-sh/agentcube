@@ -125,6 +125,9 @@ Using AI tools to help write your PR is acceptable, but as the author, you are r
 
 * `make lint` runs linters (`golangci-lint`)
 * `make test` runs unit tests
+* `make verify` runs pre-PR checks (`gen-check`, `vet`, `lint`, `test`)
+* `make helm-lint` lints the Helm chart
+* `make helm-test` tests Helm chart rendering
 * `make e2e` runs the full E2E test suite
 * `make build-all` produces component binaries (`workloadmanager`, `agentcube-router`) under `bin/`
 * `make generate` regenerates codegen artifacts (CRDs, DeepCopy methods)

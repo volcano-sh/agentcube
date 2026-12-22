@@ -73,11 +73,11 @@ func NewServer(config *Config) (*Server, error) {
 	}
 	klog.Info("JWT manager initialized successfully")
 
-	// Create session manager with store client, mTLS config, and JWT manager
-	sessionManager, err := NewSessionManager(store.Storage(), &config.MTLSConfig, jwtManager)
+	wmClient, err := newWorkloadManagerClient(&config.MTLSConfig, jwtManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session manager: %w", err)
 	}
+	sessionManager := newSessionManagerWithClient(store.Storage(), wmClient)
 
 	// Set Gin mode based on environment
 	if config.Debug {

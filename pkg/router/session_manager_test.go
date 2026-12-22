@@ -220,9 +220,11 @@ func TestGetSandboxBySession_CreateSandbox_AgentRuntime_Success(t *testing.T) {
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	sandbox, err := m.GetSandboxBySession(context.Background(), "", "default", "test-runtime", types.AgentRuntimeKind)
@@ -282,9 +284,11 @@ func TestGetSandboxBySession_CreateSandbox_SetsAuthHeaderFromFile(t *testing.T) 
 	defer mockServer.Close()
 
 	m := &manager{
-		storeClient:     &fakeStoreClient{},
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: &fakeStoreClient{},
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	if _, err := m.GetSandboxBySession(context.Background(), "", "default", "test-runtime", types.AgentRuntimeKind); err != nil {
@@ -319,9 +323,11 @@ func TestGetSandboxBySession_CreateSandbox_NoAuthHeaderWhenNoToken(t *testing.T)
 	defer mockServer.Close()
 
 	m := &manager{
-		storeClient:     &fakeStoreClient{},
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: &fakeStoreClient{},
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	if _, err := m.GetSandboxBySession(context.Background(), "", "default", "test-runtime", types.AgentRuntimeKind); err != nil {
@@ -355,9 +361,11 @@ func TestGetSandboxBySession_CreateSandbox_TokenFileReadError(t *testing.T) {
 	defer mockServer.Close()
 
 	m := &manager{
-		storeClient:     &fakeStoreClient{},
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: &fakeStoreClient{},
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	if _, err := m.GetSandboxBySession(context.Background(), "", "default", "test-runtime", types.AgentRuntimeKind); err != nil {
@@ -406,9 +414,11 @@ func TestGetSandboxBySession_CreateSandbox_CodeInterpreter_Success(t *testing.T)
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	sandbox, err := m.GetSandboxBySession(context.Background(), "", "default", "test-ci", types.CodeInterpreterKind)
@@ -426,9 +436,11 @@ func TestGetSandboxBySession_CreateSandbox_CodeInterpreter_Success(t *testing.T)
 func TestGetSandboxBySession_CreateSandbox_UnsupportedKind(t *testing.T) {
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: "http://localhost:8080",
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    "http://localhost:8080",
+			httpClient: &http.Client{},
+		},
 	}
 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", "UnsupportedKind")
@@ -459,9 +471,11 @@ func TestGetSandboxBySession_CreateSandbox_WorkloadManagerUnavailable(t *testing
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: serverURL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    serverURL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
@@ -483,9 +497,11 @@ func TestGetSandboxBySession_CreateSandbox_NonOKStatus(t *testing.T) {
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
@@ -508,9 +524,11 @@ func TestGetSandboxBySession_CreateSandbox_InvalidJSON(t *testing.T) {
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
@@ -541,9 +559,11 @@ func TestGetSandboxBySession_CreateSandbox_EmptySessionID(t *testing.T) {
 
 	r := &fakeStoreClient{}
 	m := &manager{
-		storeClient:     r,
-		workloadMgrAddr: mockServer.URL,
-		httpClient:      &http.Client{},
+		storeClient: r,
+		wmClient: &workloadManagerClient{
+			baseURL:    mockServer.URL,
+			httpClient: &http.Client{},
+		},
 	}
 
 	_, err := m.GetSandboxBySession(context.Background(), "", "default", "test", types.AgentRuntimeKind)
@@ -577,7 +597,7 @@ func TestNewSessionManager_MTLSEnabled_ValidCerts(t *testing.T) {
 	if !ok {
 		t.Fatal("expected *manager type")
 	}
-	if m.closeMTLS == nil {
+	if m.wmClient.closeMTLS == nil {
 		t.Error("expected mTLS cleanup to be non-nil when mTLS is enabled")
 	}
 	if err := m.Close(); err != nil {
@@ -607,7 +627,7 @@ func TestNewSessionManager_MTLSDisabled(t *testing.T) {
 			if !ok {
 				t.Fatal("expected *manager type")
 			}
-			if m.closeMTLS != nil {
+			if m.wmClient.closeMTLS != nil {
 				t.Error("expected mTLS cleanup to be nil when mTLS is disabled")
 			}
 		})
@@ -691,7 +711,7 @@ func TestSetIdentityHeader_WithClaims(t *testing.T) {
 		t.Fatalf("failed to create JWT manager: %v", err)
 	}
 
-	m := &manager{
+	c := &workloadManagerClient{
 		jwtManager: jwtMgr,
 	}
 
@@ -702,7 +722,7 @@ func TestSetIdentityHeader_WithClaims(t *testing.T) {
 	}
 	ctx := context.WithValue(context.Background(), contextKeyOIDCClaims, claims)
 
-	m.setIdentityHeader(ctx, req)
+	c.setIdentityHeader(ctx, req)
 
 	token := req.Header.Get("X-AgentCube-User-Identity")
 	if token == "" {
@@ -740,9 +760,9 @@ func TestSetIdentityHeader_NoClaimsOrNoManager(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := &manager{jwtManager: tt.jwtManager}
+			c := &workloadManagerClient{jwtManager: tt.jwtManager}
 			req, _ := http.NewRequest("GET", "/", nil)
-			m.setIdentityHeader(tt.ctx, req)
+			c.setIdentityHeader(tt.ctx, req)
 
 			if token := req.Header.Get("X-AgentCube-User-Identity"); token != "" {
 				t.Errorf("expected no identity header, got %q", token)

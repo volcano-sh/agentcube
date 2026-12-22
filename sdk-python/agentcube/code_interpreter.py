@@ -65,6 +65,7 @@ class CodeInterpreterClient:
         verbose: bool = False,
         session_id: Optional[str] = None,
         auth: Optional["AuthProvider"] = None,
+        idle_timeout: Optional[int] = None,
     ):
         """
         Initialize the Code Interpreter Client.
@@ -82,6 +83,7 @@ class CodeInterpreterClient:
             auth_token: Auth token for Kubernetes/WorkloadManager.
             verbose: Enable debug logging.
             session_id: Optional. Reuse an existing session instead of creating new one.
+            idle_timeout: Optional idle timeout in seconds for new sessions.
         """
         self.name = name
         self.namespace = namespace
@@ -128,7 +130,8 @@ class CodeInterpreterClient:
             self.session_id = self.cp_client.create_session(
                 name=self.name,
                 namespace=self.namespace,
-                ttl=self.ttl
+                ttl=self.ttl,
+                idle_timeout=idle_timeout,
             )
             self.logger.info(f"Session created: {self.session_id}")
             try:

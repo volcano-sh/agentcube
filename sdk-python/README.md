@@ -83,15 +83,19 @@ CodeInterpreterClient(
     name="custom-template",        # CodeInterpreter CRD template name
     namespace="agentcube",         # Kubernetes namespace
     ttl=7200,                      # Requested maximum lifetime (seconds)
-    session_id="existing-id",      # Optional: reuse existing session
+    idle_timeout=300,              # Reclaim after 5 minutes of inactivity
     verbose=True                   # Enable debug logging
 )
 ```
 
 If `ttl` is omitted, the CodeInterpreter CRD's `spec.maxSessionDuration`
 determines the maximum lifetime. Otherwise, the effective maximum lifetime is
-the smaller of `ttl` and `spec.maxSessionDuration`. A session can be reclaimed
-earlier when it is idle for `spec.sessionTimeout`.
+the smaller of `ttl` and `spec.maxSessionDuration`.
+
+`idle_timeout` overrides `spec.sessionTimeout` for a new session. It accepts
+positive integer seconds and is capped by `spec.maxSessionDuration`. If omitted,
+the workload's idle timeout applies. Activity resets the idle timer without
+extending the session lifetime. Reusing a `session_id` leaves both settings unchanged.
 
 **Environment Variables**:
 

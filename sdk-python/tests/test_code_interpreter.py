@@ -57,22 +57,24 @@ class TestCodeInterpreterClientInit(unittest.TestCase):
             name="my-interpreter",
             namespace="default",
             ttl=None,
+            idle_timeout=None,
         )
         mock_dp_class.assert_called_once()
 
     @patch('agentcube.code_interpreter.CodeInterpreterDataPlaneClient')
     @patch('agentcube.code_interpreter.ControlPlaneClient')
-    def test_init_forwards_explicit_ttl(self, mock_cp_class, mock_dp_class):
+    def test_init_forwards_session_timeouts(self, mock_cp_class, mock_dp_class):
         mock_cp = Mock()
         mock_cp.create_session.return_value = "new-session-123"
         mock_cp_class.return_value = mock_cp
 
-        CodeInterpreterClient(router_url="http://test:8080", ttl=600)
+        CodeInterpreterClient(router_url="http://test:8080", ttl=600, idle_timeout=120)
 
         mock_cp.create_session.assert_called_once_with(
             name="my-interpreter",
             namespace="default",
             ttl=600,
+            idle_timeout=120,
         )
 
     @patch('agentcube.code_interpreter.CodeInterpreterDataPlaneClient')
@@ -93,9 +95,9 @@ class TestCodeInterpreterClientInit(unittest.TestCase):
         mock_dp_class.assert_called_once()
 
 
-class TestControlPlaneClientTTL(unittest.TestCase):
+class TestControlPlaneClientTimeouts(unittest.TestCase):
     @patch('agentcube.clients.control_plane.create_session')
-    def test_omits_ttl_by_default(self, mock_create_session):
+    def test_omits_timeouts_by_default(self, mock_create_session):
         session = Mock()
         response = Mock()
         response.json.return_value = {"sessionId": "new-session-123"}
@@ -108,9 +110,10 @@ class TestControlPlaneClientTTL(unittest.TestCase):
 
         payload = session.post.call_args.kwargs["json"]
         self.assertNotIn("ttl", payload)
+        self.assertNotIn("idleTimeout", payload)
 
     @patch('agentcube.clients.control_plane.create_session')
-    def test_includes_explicit_ttl(self, mock_create_session):
+    def test_includes_explicit_timeouts(self, mock_create_session):
         session = Mock()
         response = Mock()
         response.json.return_value = {"sessionId": "new-session-123"}
@@ -119,10 +122,11 @@ class TestControlPlaneClientTTL(unittest.TestCase):
         mock_create_session.return_value = session
 
         client = ControlPlaneClient(workload_manager_url="http://test:8080")
-        client.create_session(ttl=600)
+        client.create_session(ttl=600, idle_timeout=120)
 
         payload = session.post.call_args.kwargs["json"]
         self.assertEqual(payload["ttl"], 600)
+        self.assertEqual(payload["idleTimeout"], 120)
 
 
 class TestSessionIdProperty(unittest.TestCase):

@@ -104,6 +104,7 @@ class ControlPlaneClient:
         namespace: str = "default",
         metadata: Optional[Dict[str, Any]] = None,
         ttl: Optional[int] = None,
+        idle_timeout: Optional[int] = None,
     ) -> str:
         """Create a new Code Interpreter session.
 
@@ -113,6 +114,7 @@ class ControlPlaneClient:
             metadata: Optional metadata.
             ttl: Optional requested maximum lifetime in seconds. When omitted,
                 the workload configuration determines the lifetime.
+            idle_timeout: Optional idle timeout in seconds. Defaults to the workload setting.
 
         Returns:
             session_id (str): The ID of the created session.
@@ -124,6 +126,8 @@ class ControlPlaneClient:
         }
         if ttl is not None:
             payload["ttl"] = ttl
+        if idle_timeout is not None:
+            payload["idleTimeout"] = idle_timeout
 
         url = f"{self.base_url}/v1/code-interpreter"
         self.logger.debug(f"Creating session at {url} with payload: {payload}")

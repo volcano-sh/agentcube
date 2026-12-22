@@ -18,11 +18,13 @@ package router
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,6 +205,7 @@ func TestServer_StartContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create server: %v", err)
 	}
+	server.storeClient = &fakeStoreClient{}
 
 	// Test context cancellation
 	ctx, cancel := context.WithCancel(context.Background())
@@ -229,6 +232,27 @@ func TestServer_StartContext(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("Server did not shutdown within timeout")
+	}
+}
+
+func TestServer_StartFailsWhenStorePingFails(t *testing.T) {
+	setupTestEnv(t)
+
+	server, err := NewServer(&Config{Port: "0"})
+	if err != nil {
+		t.Fatalf("Failed to create server: %v", err)
+	}
+	server.storeClient = &fakeStoreClient{pingErr: errors.New("WRONGPASS invalid password")}
+
+	err = server.Start(context.Background())
+	if err == nil {
+		t.Fatal("Expected Start to fail when the store ping fails")
+	}
+	if !strings.Contains(err.Error(), "failed to ping store") {
+		t.Errorf("Unexpected error: %v", err)
+	}
+	if server.httpServer != nil {
+		t.Error("Expected Start to return before creating the HTTP server")
 	}
 }
 
@@ -280,6 +304,7 @@ func TestServer_TLSConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to create server: %v", err)
 			}
+			server.storeClient = &fakeStoreClient{}
 
 			// Test Start method with a context that will be canceled immediately
 			ctx, cancel := context.WithCancel(context.Background())

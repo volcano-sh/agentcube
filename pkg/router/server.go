@@ -205,6 +205,12 @@ func (s *Server) newHTTPServer(addr string) *http.Server {
 
 // Start starts the Router API server
 func (s *Server) Start(ctx context.Context) error {
+	// The store client connects lazily, so check it before serving traffic.
+	if err := s.storeClient.Ping(ctx); err != nil {
+		return fmt.Errorf("failed to ping store: %w", err)
+	}
+	klog.Info("kv store Ping check successfully")
+
 	addr := ":" + s.config.Port
 	s.httpServer = s.newHTTPServer(addr)
 

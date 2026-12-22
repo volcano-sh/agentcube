@@ -30,6 +30,8 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 )
 
+// redisStore implements Store on top of a single Redis-compatible server,
+// such as Redis or Valkey.
 type redisStore struct {
 	cli                *redisv9.Client
 	sessionPrefix      string
@@ -44,12 +46,17 @@ func initRedisStore() (*redisStore, error) {
 		return nil, fmt.Errorf("make redis options failed: %w", err)
 	}
 
+	return newRedisStore(redisv9.NewClient(redisOptions)), nil
+}
+
+// newRedisStore wraps cli with the store's key layout.
+func newRedisStore(cli *redisv9.Client) *redisStore {
 	return &redisStore{
-		cli:                redisv9.NewClient(redisOptions),
+		cli:                cli,
 		sessionPrefix:      "session:",
 		expiryIndexKey:     "session:expiry",
 		idleExpiryIndexKey: "session:idle_expiry",
-	}, nil
+	}
 }
 
 // makeRedisOptions creates redis options from environment variables

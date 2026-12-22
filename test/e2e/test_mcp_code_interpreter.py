@@ -408,6 +408,69 @@ class TestMCPCodeInterpreterE2E(unittest.TestCase):
 
         _run_async(body())
 
+    def test_mcp_stopped_session_is_recovered(self):
+        """A session_id the Router no longer knows gets a new sandbox, reported as session_recovered."""
+
+        async def body():
+            async with _mcp_client_session(self.host, self.port) as (session, _):
+                r1 = await session.call_tool(
+                    "execute_command",
+                    {"command": "echo first", "session_reuse": True},
+                )
+                self.assertFalse(r1.is_error, _tool_result_text(r1))
+                old_sid = json.loads(_tool_result_text(r1))["session_id"]
+
+                st = await session.call_tool("stop_session", {"session_id": old_sid})
+                self.assertFalse(st.is_error, _tool_result_text(st))
+
+                r2 = await session.call_tool(
+                    "execute_command",
+                    {"command": "echo mcp-recovered", "session_id": old_sid, "session_reuse": True},
+                )
+                self.assertFalse(r2.is_error, _tool_result_text(r2))
+                data = json.loads(_tool_result_text(r2))
+                try:
+                    self.assertTrue(data.get("session_recovered"), data)
+                    self.assertEqual(data.get("previous_session_id"), old_sid, data)
+                    self.assertNotEqual(data["session_id"], old_sid, data)
+                    self.assertIn("mcp-recovered", data.get("output", ""), data)
+                finally:
+                    await session.call_tool("stop_session", {"session_id": data["session_id"]})
+
+        _run_async(body())
+
+    def test_mcp_missing_path_keeps_session(self):
+        """A 404 from the sandbox (missing directory) is a tool error and must not replace the session."""
+
+        async def body():
+            marker = f"mcp-keep-{int(time.time())}"
+            async with _mcp_client_session(self.host, self.port) as (session, _):
+                w = await session.call_tool(
+                    "write_file",
+                    {"content": marker, "remote_path": "mcp_keep.txt", "session_reuse": True},
+                )
+                self.assertFalse(w.is_error, _tool_result_text(w))
+                sid = json.loads(_tool_result_text(w))["session_id"]
+                try:
+                    lst = await session.call_tool(
+                        "list_files",
+                        {"path": "no-such-dir", "session_id": sid, "session_reuse": True},
+                    )
+                    self.assertTrue(lst.is_error, _tool_result_text(lst))
+
+                    r = await session.call_tool(
+                        "execute_command",
+                        {"command": "cat mcp_keep.txt", "session_id": sid, "session_reuse": True},
+                    )
+                    self.assertFalse(r.is_error, _tool_result_text(r))
+                    data = json.loads(_tool_result_text(r))
+                    self.assertEqual(data["session_id"], sid, data)
+                    self.assertIn(marker, data.get("output", ""), data)
+                finally:
+                    await session.call_tool("stop_session", {"session_id": sid})
+
+        _run_async(body())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

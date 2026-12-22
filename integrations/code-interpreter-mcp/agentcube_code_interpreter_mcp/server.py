@@ -13,7 +13,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Optional
 
-import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
@@ -117,15 +116,6 @@ def _cleanup_after_call(client: Any, session_reuse: bool) -> None:
                 _SESSIONS.pop(sid, None)
 
 
-def _is_stale_session_error(exc: BaseException) -> bool:
-    """Router returns 404 for unknown/expired session (see pkg/router session not found)."""
-    if isinstance(exc, requests.HTTPError):
-        r = exc.response
-        if r is not None and r.status_code in (404, 410):
-            return True
-    return False
-
-
 def _drop_session_cache(session_id: str) -> None:
     with _SESSION_LOCK:
         _SESSIONS.pop(session_id, None)
@@ -139,7 +129,7 @@ def _call_with_session_recovery(
     op: Callable[[Any], Any],
 ) -> tuple[Any, dict[str, Any], str]:
     """Run ``op(client)``; if the caller passed ``session_id`` and Router says it is gone, open a new session once."""
-    from agentcube.exceptions import CommandExecutionError
+    from agentcube.exceptions import CommandExecutionError, SessionNotFoundError
 
     meta: dict[str, Any] = {}
     client = _client_for_call(session_id, session_reuse, cfg, CodeInterpreterClient)
@@ -147,8 +137,8 @@ def _call_with_session_recovery(
         try:
             out = op(client)
             return out, meta, client.session_id or ""
-        except Exception as e:
-            if not session_id or not _is_stale_session_error(e):
+        except SessionNotFoundError:
+            if not session_id:
                 raise
             _drop_session_cache(session_id)
             try:
@@ -161,7 +151,19 @@ def _call_with_session_recovery(
             meta["hint"] = (
                 "Old session expired or missing; new sandbox below. "
             )
-            out = op(client)
+            try:
+                out = op(client)
+            except Exception:
+                # The caller never gets this session_id back, so stop the new
+                # sandbox instead of leaving it cached until it times out.
+                if session_reuse:
+                    if client.session_id:
+                        _drop_session_cache(client.session_id)
+                    try:
+                        client.stop()
+                    except Exception:
+                        pass
+                raise
             return out, meta, client.session_id or ""
     except CommandExecutionError as exc:
         # Expected sandbox failures must remain visible to MCP clients.

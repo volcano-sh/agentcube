@@ -410,7 +410,7 @@ func TestBuildSandboxByAgentRuntime_NotFound(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	_, _, err := buildSandboxByAgentRuntime(testNamespace, "missing", "", 0, ifm)
+	_, _, err := buildSandboxByAgentRuntime(testNamespace, "missing", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrAgentRuntimeNotFound) {
 		t.Fatalf("expected error %v, got %v", api.ErrAgentRuntimeNotFound, err)
 	}
@@ -452,7 +452,7 @@ func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", time.Hour, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", time.Hour, 0, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -515,7 +515,7 @@ func TestBuildSandboxByAgentRuntime_DefaultTimeouts(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, 0, ifm)
 	assert.NoError(t, err)
 	assert.NotNil(t, sandbox)
 	assert.NotNil(t, entry)
@@ -556,7 +556,7 @@ func TestBuildSandboxByAgentRuntime_CustomTimeouts(t *testing.T) {
 		cubeInformerFactory:  factory,
 	}
 
-	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, ifm)
+	sandbox, entry, err := buildSandboxByAgentRuntime(testNamespace, testAgentRuntimeName, "", 0, 0, ifm)
 	assert.NoError(t, err)
 	assert.NotNil(t, sandbox)
 	assert.NotNil(t, entry)
@@ -576,7 +576,7 @@ func TestBuildSandboxByCodeInterpreter_NotFound(t *testing.T) {
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "missing", "", 0, ifm)
+	_, _, _, err := buildSandboxByCodeInterpreter(testNamespace, "missing", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrCodeInterpreterNotFound) {
 		t.Fatalf("expected error %v, got %v", api.ErrCodeInterpreterNotFound, err)
 	}
@@ -610,7 +610,7 @@ func TestBuildSandboxByCodeInterpreter_PicodAuthFailsWithoutKey(t *testing.T) {
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-picod-no-key", "", 0, ifm)
+	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-picod-no-key", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrPublicKeyMissing) {
 		t.Fatalf("expected error %v, got %v", api.ErrPublicKeyMissing, err)
 	}
@@ -643,7 +643,7 @@ func TestBuildSandboxByCodeInterpreter_DefaultAuthFailsWithoutKey(t *testing.T) 
 		cubeInformerFactory:     factory,
 	}
 
-	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-default-auth-no-key", "", 0, ifm)
+	_, _, _, err = buildSandboxByCodeInterpreter(testNamespace, "ci-default-auth-no-key", "", 0, 0, ifm)
 	if !errors.Is(err, api.ErrPublicKeyMissing) {
 		t.Fatalf("expected error %v, got %v", api.ErrPublicKeyMissing, err)
 	}
@@ -678,7 +678,7 @@ func TestBuildSandboxByCodeInterpreter_SuccessNoWarmPool(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, "ci-no-wp", "", 30*time.Minute, ifm)
+	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, "ci-no-wp", "", 30*time.Minute, 5*time.Minute, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -693,6 +693,8 @@ func TestBuildSandboxByCodeInterpreter_SuccessNoWarmPool(t *testing.T) {
 		t.Fatal("expected claim to be nil for non-warm pool path")
 	}
 	assert.WithinDuration(t, startedAt.Add(30*time.Minute), sandbox.Spec.ShutdownTime.Time, time.Second)
+	assert.Equal(t, 5*time.Minute, entry.IdleTimeout)
+	assert.Equal(t, entry.IdleTimeout.String(), sandbox.Annotations[IdleTimeoutAnnotationKey])
 
 	if !strings.HasPrefix(sandbox.Name, "ci-no-wp-") {
 		t.Errorf("expected sandbox name to start with 'ci-no-wp-', got %q", sandbox.Name)
@@ -737,7 +739,7 @@ func TestBuildSandboxByCodeInterpreter_SuccessWithWarmPool(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, testCodeInterpreterWarmPool, "", 30*time.Minute, ifm)
+	sandbox, claim, entry, err := buildSandboxByCodeInterpreter(testNamespace, testCodeInterpreterWarmPool, "", 30*time.Minute, 5*time.Hour, ifm)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -752,6 +754,8 @@ func TestBuildSandboxByCodeInterpreter_SuccessWithWarmPool(t *testing.T) {
 		t.Fatal("expected claim not to be nil for warm pool path")
 	}
 	assert.WithinDuration(t, startedAt.Add(30*time.Minute), sandbox.Spec.ShutdownTime.Time, time.Second)
+	assert.Equal(t, 4*time.Hour, entry.IdleTimeout)
+	assert.Equal(t, entry.IdleTimeout.String(), claim.Annotations[IdleTimeoutAnnotationKey])
 
 	assertSandboxMetadata(t, sandbox.Labels, sandbox.Name, sandbox.Namespace, testCodeInterpreterWarmPool+"-", "", entry.SessionID)
 	if entry.Kind != types.SandboxClaimsKind {

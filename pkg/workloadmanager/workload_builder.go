@@ -170,6 +170,16 @@ func effectiveSessionTTL(requestedTTL time.Duration, maxSessionDuration *metav1.
 	return configuredTTL
 }
 
+func effectiveSessionIdleTimeout(requested time.Duration, sessionTimeout, maxSessionDuration *metav1.Duration) time.Duration {
+	if requested > 0 {
+		return min(requested, configuredMaxSessionDuration(maxSessionDuration))
+	}
+	if sessionTimeout != nil {
+		return sessionTimeout.Duration
+	}
+	return DefaultSandboxIdleTimeout
+}
+
 // buildSandboxObject builds a Sandbox object from parameters
 func buildSandboxObject(params *buildSandboxParams) *sandboxv1beta1.Sandbox {
 	if params.ttl == 0 {
@@ -273,7 +283,7 @@ func buildSandboxClaimObject(params *buildSandboxClaimParams) *extensionsv1beta1
 	return sandboxClaim
 }
 
-func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, requestedTTL time.Duration, ifm *Informers) (*sandboxv1beta1.Sandbox, *sandboxEntry, error) {
+func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, requestedTTL, requestedIdleTimeout time.Duration, ifm *Informers) (*sandboxv1beta1.Sandbox, *sandboxEntry, error) {
 	agentRuntimeObj, err := ifm.AgentRuntimeLister.AgentRuntimes(namespace).Get(name)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -307,10 +317,7 @@ func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, r
 	if agentRuntimeObj.Spec.Template.Annotations != nil {
 		buildParams.podAnnotations = agentRuntimeObj.Spec.Template.Annotations
 	}
-	idleTimeout := DefaultSandboxIdleTimeout
-	if agentRuntimeObj.Spec.SessionTimeout != nil {
-		idleTimeout = agentRuntimeObj.Spec.SessionTimeout.Duration
-	}
+	idleTimeout := effectiveSessionIdleTimeout(requestedIdleTimeout, agentRuntimeObj.Spec.SessionTimeout, agentRuntimeObj.Spec.MaxSessionDuration)
 	buildParams.idleTimeout = idleTimeout
 
 	sandbox := buildSandboxObject(buildParams)
@@ -338,7 +345,7 @@ func buildCodeInterpreterEnvVars(templateEnv []corev1.EnvVar, authMode runtimev1
 	return envVars
 }
 
-func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string, ownerID string, requestedTTL time.Duration, informer *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
+func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string, ownerID string, requestedTTL, requestedIdleTimeout time.Duration, informer *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
 	codeInterpreterObj, err := informer.CodeInterpreterLister.CodeInterpreters(namespace).Get(codeInterpreterName)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -355,11 +362,7 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 	sessionID := uuid.New().String()
 	sandboxName := fmt.Sprintf("%s-%s", codeInterpreterName, RandString(8))
 	effectiveTTL := effectiveSessionTTL(requestedTTL, codeInterpreterObj.Spec.MaxSessionDuration)
-
-	idleTimeout := DefaultSandboxIdleTimeout
-	if codeInterpreterObj.Spec.SessionTimeout != nil {
-		idleTimeout = codeInterpreterObj.Spec.SessionTimeout.Duration
-	}
+	idleTimeout := effectiveSessionIdleTimeout(requestedIdleTimeout, codeInterpreterObj.Spec.SessionTimeout, codeInterpreterObj.Spec.MaxSessionDuration)
 
 	now := time.Now()
 	maxDuration := configuredMaxSessionDuration(codeInterpreterObj.Spec.MaxSessionDuration)

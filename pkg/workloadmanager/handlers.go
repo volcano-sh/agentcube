@@ -214,10 +214,10 @@ func (s *Server) handleSandboxCreate(c *gin.Context, kind string) {
 func (s *Server) buildSandboxResources(sandboxReq *types.CreateSandboxRequest, ownerID string) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
 	switch sandboxReq.Kind {
 	case types.AgentRuntimeKind:
-		sandbox, entry, err := buildSandboxByAgentRuntime(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), s.informers)
+		sandbox, entry, err := buildSandboxByAgentRuntime(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), sandboxReq.RequestedIdleTimeout(), s.informers)
 		return sandbox, nil, entry, err
 	case types.CodeInterpreterKind:
-		sandbox, claim, entry, err := buildSandboxByCodeInterpreter(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), s.informers)
+		sandbox, claim, entry, err := buildSandboxByCodeInterpreter(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), sandboxReq.RequestedIdleTimeout(), s.informers)
 		if err == nil {
 			applyCodeInterpreterRequestOptions(sandbox, claim, entry, sandboxReq)
 		}

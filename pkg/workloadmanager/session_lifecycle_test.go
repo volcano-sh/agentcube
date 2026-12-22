@@ -35,7 +35,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 	"github.com/volcano-sh/agentcube/pkg/store"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 )
 
@@ -352,4 +356,74 @@ func TestSessionLifecycleHandlers_OwnershipWorkloadKindAndTTL(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
 	assert.Equal(t, 0, mem.deleteSessionCalls)
+}
+
+func TestDeleteSandboxRoute(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	obj := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "agents.x-k8s.io/v1beta1",
+			"kind":       "Sandbox",
+			"metadata": map[string]any{
+				"name":      "sb-ci",
+				"namespace": "tenant-a",
+			},
+		},
+	}
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
+
+	mem := &sessionMemStore{
+		items: map[string]*types.SandboxInfo{
+			"sess-ci": {
+				Kind:             types.SandboxKind,
+				WorkloadKind:     types.CodeInterpreterKind,
+				SandboxNamespace: "tenant-a",
+				Name:             "sb-ci",
+				SessionID:        "sess-ci",
+			},
+			"sess-agent": {
+				Kind:             types.SandboxKind,
+				WorkloadKind:     types.AgentRuntimeKind,
+				SandboxNamespace: "default",
+				Name:             "sb-agent",
+				SessionID:        "sess-agent",
+			},
+			"sess-owned": {
+				Kind:             types.SandboxKind,
+				WorkloadKind:     types.CodeInterpreterKind,
+				SandboxNamespace: "default",
+				Name:             "sb-owned",
+				SessionID:        "sess-owned",
+				OwnerID:          "user-a",
+			},
+		},
+	}
+
+	srv := newFakeServer()
+	srv.storeClient = mem
+	srv.k8sClient.dynamicClient = dc
+	srv.setupRoutes()
+
+	w := httptest.NewRecorder()
+	srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/sandboxes/sess-ci", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, 1, mem.deleteSessionCalls)
+	_, err := dc.Resource(SandboxGVR).Namespace("tenant-a").Get(context.Background(), "sb-ci", metav1.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err), "expected sandbox resource to be deleted, got err=%v", err)
+
+	w = httptest.NewRecorder()
+	srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/sandboxes/sess-agent", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, 2, mem.deleteSessionCalls)
+
+	w = httptest.NewRecorder()
+	srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/sandboxes/missing", nil))
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Equal(t, 2, mem.deleteSessionCalls)
+
+	w = httptest.NewRecorder()
+	srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/sandboxes/sess-owned", nil))
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, 2, mem.deleteSessionCalls)
 }

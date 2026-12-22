@@ -98,7 +98,7 @@ func NewServer(config *Config) (*Server, error) {
 		storeClient:    store.Storage(),
 		httpTransport:  httpTransport,
 		jwtManager:     jwtManager,
-		e2bHandler:     e2b.NewHandler(store.Storage()),
+		e2bHandler:     e2b.NewHandler(store.Storage(), wmClient),
 	}
 
 	// Initialize OIDC validator when issuer URL is configured.

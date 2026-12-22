@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -110,6 +111,36 @@ func (c *workloadManagerClient) Close() error {
 	return nil
 }
 
+// DeleteSandbox deletes a sandbox session in WorkloadManager and returns its HTTP status code.
+func (c *workloadManagerClient) DeleteSandbox(ctx context.Context, sessionID string) (int, error) {
+	resp, err := c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(sessionID), nil)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
+}
+
+func (c *workloadManagerClient) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.baseURL, "/")+path, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token := loadWorkloadManagerAuthToken(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	c.setIdentityHeader(ctx, req)
+	return c.httpClient.Do(req)
+}
+
 // CreateSandbox creates a new sandbox by calling the workload manager API.
 func (c *workloadManagerClient) CreateSandbox(ctx context.Context, namespace string, name string, kind string) (*types.SandboxInfo, error) {
 	var path string
@@ -133,17 +164,7 @@ func (c *workloadManagerClient) CreateSandbox(ctx context.Context, namespace str
 		return nil, fmt.Errorf("failed to marshal request body: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.baseURL, "/")+path, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create HTTP request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token := loadWorkloadManagerAuthToken(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	c.setIdentityHeader(ctx, req)
-
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(ctx, http.MethodPost, path, bodyBytes)
 	if err != nil {
 		return nil, api.NewInternalError(fmt.Errorf("failed calling workload manager: %w", err))
 	}

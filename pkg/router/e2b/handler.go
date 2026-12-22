@@ -17,6 +17,7 @@ limitations under the License.
 package e2b
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -60,15 +61,22 @@ type SandboxDetail struct {
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
+// SandboxDeleter deletes a sandbox in WorkloadManager and returns its HTTP status code.
+type SandboxDeleter interface {
+	DeleteSandbox(ctx context.Context, sandboxID string) (int, error)
+}
+
 // Handler serves the E2B control-plane HTTP API.
 type Handler struct {
 	storeClient store.Store
+	deleter     SandboxDeleter
 }
 
 // NewHandler creates a new E2B control-plane handler.
-func NewHandler(storeClient store.Store) *Handler {
+func NewHandler(storeClient store.Store, deleter SandboxDeleter) *Handler {
 	return &Handler{
 		storeClient: storeClient,
+		deleter:     deleter,
 	}
 }
 
@@ -79,6 +87,24 @@ func (h *Handler) RegisterRoutes(engine *gin.Engine) {
 	sandboxes := engine.Group("/sandboxes")
 	sandboxes.Use(gin.Logger(), gin.Recovery())
 	sandboxes.GET("/:sandboxID", h.handleGetSandbox)
+	sandboxes.DELETE("/:sandboxID", h.handleDeleteSandbox)
+}
+
+func (h *Handler) handleDeleteSandbox(c *gin.Context) {
+	status, err := h.deleter.DeleteSandbox(c.Request.Context(), c.Param("sandboxID"))
+	if err != nil {
+		klog.Errorf("E2B delete sandbox %s failed: %v", c.Param("sandboxID"), err)
+		respondError(c, http.StatusBadGateway, "workload manager unavailable")
+		return
+	}
+	switch status {
+	case http.StatusOK, http.StatusNoContent:
+		c.Status(http.StatusNoContent)
+	case http.StatusNotFound:
+		respondError(c, http.StatusNotFound, "sandbox not found")
+	default:
+		respondError(c, status, http.StatusText(status))
+	}
 }
 
 func (h *Handler) handleHealth(c *gin.Context) {

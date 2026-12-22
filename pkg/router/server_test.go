@@ -416,13 +416,38 @@ func TestServer_E2BDisabledWhenOIDCEnabled(t *testing.T) {
 	s := &Server{
 		config:        &Config{MaxConcurrentRequests: 10},
 		oidcValidator: &OIDCValidator{},
-		e2bHandler:    e2b.NewHandler(nil),
+		e2bHandler:    e2b.NewHandler(nil, nil),
+	}
+	s.setupRoutes()
+
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		s.engine.ServeHTTP(w, httptest.NewRequest(method, "/sandboxes/sess-1", nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for %s when OIDC is enabled, got %d", method, w.Code)
+		}
+	}
+}
+
+func TestServer_E2BDeleteSandbox(t *testing.T) {
+	wm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.RequestURI() != "/v1/sandboxes/sess-1" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wm.Close()
+
+	wmClient := &workloadManagerClient{baseURL: wm.URL + "/", httpClient: wm.Client()}
+	s := &Server{
+		config:     &Config{},
+		e2bHandler: e2b.NewHandler(nil, wmClient),
 	}
 	s.setupRoutes()
 
 	w := httptest.NewRecorder()
-	s.engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/sess-1", nil))
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 when OIDC is enabled, got %d", w.Code)
+	s.engine.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1?namespace=other", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d (body: %s)", w.Code, w.Body.String())
 	}
 }

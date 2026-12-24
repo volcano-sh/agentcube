@@ -12,10 +12,6 @@ spec:
       pathPrefix: "/"
       port: 49983
       protocol: "HTTP"
-    - name: code-interpreter
-      pathPrefix: "/"
-      port: 49999
-      protocol: "HTTP"
   template:
     labels:
       agentcube.volcano.sh/e2b-sandbox: "true"

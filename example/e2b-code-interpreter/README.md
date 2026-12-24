@@ -7,7 +7,7 @@ Code Interpreter sandbox on AgentCube.
 
 - **[Dockerfile](Dockerfile)** (`linux/amd64`): layers Apache-2.0 [`envd`](https://github.com/e2b-dev/runtime) (`49983`) onto the upstream [`e2bdev/code-interpreter`](https://github.com/e2b-dev/code-interpreter) (`49999`) image.
 - **[code-interpreter.yaml](code-interpreter.yaml)**:
-  - `CodeInterpreter` CR (`authMode: none`, ports `49983`/`49999`, `warmPoolSize: 2`; set `warmPoolSize: 0` or remove it for direct cold-start pods).
+  - `CodeInterpreter` CR (`authMode: none`, port `49983` for `envd` readiness probing, `warmPoolSize: 2`; set `warmPoolSize: 0` or remove it for direct cold-start pods).
   - Companion `NetworkPolicy` restricting ingress on `49983` to `workloadmanager` and `agentcube-router`, and `49999` to `agentcube-router` only.
 
 ## Build the Image

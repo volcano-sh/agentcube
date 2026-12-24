@@ -449,6 +449,7 @@ func TestServer_E2BDisabledWhenOIDCEnabled(t *testing.T) {
 
 	for _, req := range []*http.Request{
 		httptest.NewRequest(http.MethodGet, "/v2/sandboxes", nil),
+		httptest.NewRequest(http.MethodPost, "/v2/sandboxes", nil),
 		httptest.NewRequest(http.MethodGet, "/sandboxes/sess-1", nil),
 		httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil),
 		httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout", nil),
@@ -524,4 +525,40 @@ func TestServer_E2BSetTimeout(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout?namespace=other", strings.NewReader(`{"timeout":60}`))
 	s.engine.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestServer_E2BCreateSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, wantBody string
+	}{
+		{"defaults", `{"templateID":"base"}`, `{"templateId":"base"}`},
+		{"template resources", `{"templateID":"base","cpuCount":2,"memoryMB":2048}`, `{"templateId":"base"}`},
+		{"options", `{"templateID":"base","timeout":120,"envVars":{"FOO":"bar"},
+			"metadata":{"agentcube.io/idle-timeout":"42","job":"abc"},"namespace":"other","autoPause":false,
+			"volumeMounts":[],"allow_internet_access":true,"network":{},"futureOption":"ignored"}`,
+			`{"templateId":"base","ttl":120,"idleTimeout":42,"envVars":{"FOO":"bar"},
+			"metadata":{"agentcube.io/idle-timeout":"42","job":"abc"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/v1/e2b/sandboxes", r.URL.RequestURI())
+				assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.JSONEq(t, tc.wantBody, string(body))
+				_, _ = io.WriteString(w, `{"sessionId":"sess-1","templateId":"base","envdVersion":"0.4.2","envdAccessToken":"secret"}`)
+			}))
+			defer wm.Close()
+			client := &workloadManagerClient{baseURL: wm.URL, httpClient: wm.Client()}
+			s := &Server{config: &Config{}, e2bHandler: e2b.NewHandler(nil, client)}
+			s.setupRoutes()
+
+			w := httptest.NewRecorder()
+			s.engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v2/sandboxes?namespace=other", strings.NewReader(tc.input)))
+			require.Equal(t, http.StatusCreated, w.Code)
+			assert.JSONEq(t, `{"sandboxID":"sess-1","templateID":"base","clientID":"agentcube-client",
+				"envdVersion":"0.4.2","envdAccessToken":"secret"}`, w.Body.String())
+		})
+	}
 }

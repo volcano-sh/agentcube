@@ -111,6 +111,28 @@ func (c *workloadManagerClient) Close() error {
 	return nil
 }
 
+func (c *workloadManagerClient) CreateE2BSandbox(ctx context.Context, req types.CreateE2BSandboxRequest) (*types.CreateE2BSandboxResponse, int, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	resp, err := c.do(ctx, http.MethodPost, "/v1/e2b/sandboxes", body)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil, resp.StatusCode, nil
+	}
+
+	var result types.CreateE2BSandboxResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return &result, resp.StatusCode, nil
+}
+
 // DeleteSandbox deletes a sandbox session in WorkloadManager and returns its HTTP status code.
 func (c *workloadManagerClient) DeleteSandbox(ctx context.Context, sessionID string) (int, error) {
 	return c.doStatus(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(sessionID), nil)

@@ -60,6 +60,12 @@ E2E_CLEAN_CLUSTER=false ./test/e2e/run_e2e.sh
 E2E_SKIP_SETUP=true ./test/e2e/run_e2e.sh
 ```
 
+### E2B Python SDK (optional)
+
+Deploy the [E2B runtime](../../example/e2b-code-interpreter/README.md) with Router OIDC disabled.
+Forward the Router to localhost:8081 and run `uv run test/e2e/e2b_sdk.py -v`.
+Hosts under `*.ac.localhost` must resolve to loopback.
+
 ## Test Cases
 
 ### Go Tests (`e2e_test.go`)

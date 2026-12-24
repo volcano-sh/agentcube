@@ -63,7 +63,8 @@ class TestE2B(unittest.TestCase):
             self.assertAlmostEqual((info.end_at - info.started_at).total_seconds(), 300, delta=5)
 
             sandbox.set_timeout(180)
-            self.assertLess(sandbox.get_info().end_at, info.end_at)
+            remaining = sandbox.get_info().end_at.timestamp() - time.time()
+            self.assertAlmostEqual(remaining, 180, delta=5)
         with self.assertRaises(SandboxNotFoundException):
             sandbox.get_info()
 
@@ -95,10 +96,10 @@ class TestE2B(unittest.TestCase):
             with httpx.Client(base_url=url) as client:
                 while True:
                     response = client.get("/health")
-                    if response.status_code != 502 or time.monotonic() >= deadline:
+                    if response.status_code not in (502, 503, 504) or time.monotonic() >= deadline:
                         response.raise_for_status()
                         break
-                    time.sleep(1)
+                    time.sleep(0.5)
 
             interpreter = connect(sandbox, 49999)
             result = interpreter.run_code(f"message = open('{path}').read()")
@@ -112,9 +113,12 @@ class TestE2B(unittest.TestCase):
             ({"metadata": {"agentcube.io/idle-timeout": "invalid"}}, 400),
             ({"allow_internet_access": False}, 501),
             ({"autoPause": True}, 501),
+            ({"volumeMounts": [{"name": "data", "path": "/data"}]}, 501),
         ]:
             with self.subTest(fields=fields):
                 response = httpx.post(f"{API}/v2/sandboxes", json={"templateID": TEMPLATE, **fields}, timeout=90)
+                if response.is_success:
+                    self.addCleanup(Sandbox.kill, response.json()["sandboxID"], **OPTIONS)
                 self.assertEqual(response.status_code, status)
 
 

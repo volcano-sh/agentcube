@@ -1,0 +1,71 @@
+apiVersion: runtime.agentcube.volcano.sh/v1alpha1
+kind: CodeInterpreter
+metadata:
+  name: e2b-code-interpreter
+  namespace: default
+spec:
+  authMode: none
+  # Set to 0 (or remove) for direct cold-start pods instead of a warm pool.
+  warmPoolSize: 2
+  ports:
+    - name: envd
+      pathPrefix: "/"
+      port: 49983
+      protocol: "HTTP"
+  template:
+    labels:
+      agentcube.volcano.sh/e2b-sandbox: "true"
+    image: e2b-code-interpreter:latest
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: "500m"
+        memory: "512Mi"
+      limits:
+        cpu: "2"
+        memory: "2Gi"
+  sessionTimeout: "15m"
+  maxSessionDuration: "1h"
+---
+# Restricts ingress to E2B CodeInterpreter sandbox pods:
+# - Port 49983 (envd): workloadmanager (for /init) and agentcube-router (data plane)
+# - Port 49999 (code-interpreter): agentcube-router only
+#
+# Update kubernetes.io/metadata.name if AgentCube is deployed in a namespace
+# other than "agentcube".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2b-code-interpreter-ingress
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      agentcube.volcano.sh/e2b-sandbox: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentcube
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - workloadmanager
+                  - agentcube-router
+      ports:
+        - protocol: TCP
+          port: 49983
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentcube
+          podSelector:
+            matchLabels:
+              app: agentcube-router
+      ports:
+        - protocol: TCP
+          port: 49999

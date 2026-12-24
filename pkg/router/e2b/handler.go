@@ -88,6 +88,7 @@ func (h *Handler) RegisterRoutes(engine *gin.Engine) {
 	engine.GET("/health", h.handleHealth)
 
 	api := engine.Group("", gin.Logger(), gin.Recovery())
+	api.GET("/v2/sandboxes", h.handleListSandboxes)
 	api.GET("/sandboxes/:sandboxID", h.respondSandboxDetail)
 	api.DELETE("/sandboxes/:sandboxID", h.handleDeleteSandbox)
 	api.POST("/sandboxes/:sandboxID/timeout", h.handleSetTimeout)
@@ -207,16 +208,22 @@ func respondStoreError(c *gin.Context, id string, err error) {
 }
 
 func toSandboxDetail(sb *types.SandboxInfo) SandboxDetail {
+	detail := toListedSandbox(sb)
+	detail.EnvdAccessToken = sb.EnvdAccessToken
+	return detail
+}
+
+// Only the detail endpoint includes the sandbox access token.
+func toListedSandbox(sb *types.SandboxInfo) SandboxDetail {
 	return SandboxDetail{
-		TemplateID:      sb.TemplateID,
-		Metadata:        sb.Metadata,
-		SandboxID:       sb.SessionID,
-		ClientID:        defaultClientID,
-		StartedAt:       sb.CreatedAt.UTC(),
-		EndAt:           sb.ExpiresAt.UTC(),
-		State:           sandboxStateRunning,
-		EnvdVersion:     sb.EnvdVersion,
-		EnvdAccessToken: sb.EnvdAccessToken,
+		TemplateID:  sb.TemplateID,
+		Metadata:    sb.Metadata,
+		SandboxID:   sb.SessionID,
+		ClientID:    defaultClientID,
+		StartedAt:   sb.CreatedAt.UTC(),
+		EndAt:       sb.ExpiresAt.UTC(),
+		State:       sandboxStateRunning,
+		EnvdVersion: sb.EnvdVersion,
 	}
 }
 

@@ -167,6 +167,10 @@ type fakeWorkloadManager struct {
 	update    types.UpdateSandboxTTLRequest
 }
 
+func (wm *fakeWorkloadManager) CreateE2BSandbox(context.Context, types.CreateE2BSandboxRequest) (*types.CreateE2BSandboxResponse, int, error) {
+	return nil, wm.status, wm.err
+}
+
 func (wm *fakeWorkloadManager) DeleteSandbox(_ context.Context, id string) (int, error) {
 	wm.deletedID = id
 	return wm.status, wm.err
@@ -304,6 +308,39 @@ func TestHandler_InvalidTimeout(t *testing.T) {
 			newTestEngine(nil, wm).ServeHTTP(w, req)
 			require.Equal(t, http.StatusBadRequest, w.Code)
 			assert.Empty(t, wm.updatedID)
+		})
+	}
+}
+
+func TestHandler_CreateSandboxErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wm         *fakeWorkloadManager
+		want       int
+	}{
+		{"malformed", `{`, nil, 400},
+		{"missing template", `{}`, nil, 400},
+		{"zero timeout", `{"templateID":"base","timeout":0}`, nil, 400},
+		{"invalid idle timeout", `{"templateID":"base","metadata":{"agentcube.io/idle-timeout":"1m"}}`, nil, 400},
+		{"negative idle timeout", `{"templateID":"base","metadata":{"agentcube.io/idle-timeout":"-1"}}`, nil, 400},
+		{"autoPause", `{"templateID":"base","autoPause":true}`, nil, 501},
+		{"volumeMounts", `{"templateID":"base","volumeMounts":[{"name":"data","path":"/data"}]}`, nil, 501},
+		{"allow_internet_access", `{"templateID":"base","allow_internet_access":false}`, nil, 501},
+		{"allowInternetAccess", `{"templateID":"base","allowInternetAccess":false}`, nil, 501},
+		{"network", `{"templateID":"base","network":{"denyOut":["0.0.0.0/0"]}}`, nil, 501},
+		{"unknown template", `{"templateID":"base"}`, &fakeWorkloadManager{status: 404}, 404},
+		{"WM error", `{"templateID":"base"}`, &fakeWorkloadManager{err: errors.New("unavailable")}, 502},
+		{"unexpected status", `{"templateID":"base"}`, &fakeWorkloadManager{status: 201}, 502},
+		{"empty response", `{"templateID":"base"}`, &fakeWorkloadManager{status: 200}, 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			newTestEngine(nil, tc.wm).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v2/sandboxes", strings.NewReader(tc.body)))
+			require.Equal(t, tc.want, w.Code)
+			var response ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			assert.Equal(t, tc.want, response.Code)
+			assert.NotEmpty(t, response.Message)
 		})
 	}
 }

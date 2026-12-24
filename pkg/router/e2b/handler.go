@@ -65,6 +65,7 @@ type SandboxDetail struct {
 
 // WorkloadManager handles sandbox mutations and returns their HTTP status codes.
 type WorkloadManager interface {
+	CreateE2BSandbox(ctx context.Context, req types.CreateE2BSandboxRequest) (*types.CreateE2BSandboxResponse, int, error)
 	DeleteSandbox(ctx context.Context, sandboxID string) (int, error)
 	UpdateSandboxTTL(ctx context.Context, sandboxID string, req types.UpdateSandboxTTLRequest) (int, error)
 }
@@ -89,6 +90,7 @@ func (h *Handler) RegisterRoutes(engine *gin.Engine) {
 
 	api := engine.Group("", gin.Logger(), gin.Recovery())
 	api.GET("/v2/sandboxes", h.handleListSandboxes)
+	api.POST("/v2/sandboxes", h.handleCreateSandbox)
 	api.GET("/sandboxes/:sandboxID", h.respondSandboxDetail)
 	api.DELETE("/sandboxes/:sandboxID", h.handleDeleteSandbox)
 	api.POST("/sandboxes/:sandboxID/timeout", h.handleSetTimeout)

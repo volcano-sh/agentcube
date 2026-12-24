@@ -235,6 +235,7 @@ For detailed SDK usage, see the [Python SDK Guide](devguide/code-interpreter-pyt
 ## Next Steps
 
 - [Python SDK Guide](devguide/code-interpreter-python-sdk.md) - Detailed SDK documentation
+- [Use the E2B Python SDK](../example/e2b-code-interpreter/README.md) - Deploy the E2B runtime and run code through the Router
 - [Using LangChain with CodeInterpreter](devguide/code-interpreter-using-langchain.md) - Integration guide
 - [Design Proposal](design/agentcube-proposal.md) - Architecture details
 

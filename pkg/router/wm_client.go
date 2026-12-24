@@ -113,7 +113,19 @@ func (c *workloadManagerClient) Close() error {
 
 // DeleteSandbox deletes a sandbox session in WorkloadManager and returns its HTTP status code.
 func (c *workloadManagerClient) DeleteSandbox(ctx context.Context, sessionID string) (int, error) {
-	resp, err := c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(sessionID), nil)
+	return c.doStatus(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(sessionID), nil)
+}
+
+func (c *workloadManagerClient) UpdateSandboxTTL(ctx context.Context, sessionID string, req types.UpdateSandboxTTLRequest) (int, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return 0, err
+	}
+	return c.doStatus(ctx, http.MethodPatch, "/v1/sandboxes/"+url.PathEscape(sessionID)+"/ttl", body)
+}
+
+func (c *workloadManagerClient) doStatus(ctx context.Context, method, path string, body []byte) (int, error) {
+	resp, err := c.do(ctx, method, path, body)
 	if err != nil {
 		return 0, err
 	}

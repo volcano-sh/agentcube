@@ -33,6 +33,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	runtimev1alpha1 "github.com/volcano-sh/agentcube/pkg/apis/runtime/v1alpha1"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 	"github.com/volcano-sh/agentcube/pkg/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -426,4 +427,47 @@ func TestDeleteSandboxRoute(t *testing.T) {
 	srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/v1/sandboxes/sess-owned", nil))
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, 2, mem.deleteSessionCalls)
+}
+
+func TestUpdateAgentRuntimeSandboxTTL(t *testing.T) {
+	agents := newCubeFactory().Runtime().V1alpha1().AgentRuntimes()
+	agent := &runtimev1alpha1.AgentRuntime{
+		ObjectMeta: metav1.ObjectMeta{Name: testAgentRuntimeName, Namespace: testNamespace},
+		Spec: runtimev1alpha1.AgentRuntimeSpec{
+			Template:           &runtimev1alpha1.SandboxTemplate{},
+			MaxSessionDuration: &metav1.Duration{Duration: 2 * time.Hour},
+		},
+	}
+	require.NoError(t, agents.Informer().GetStore().Add(agent))
+	ifm := &Informers{AgentRuntimeLister: agents.Lister()}
+	cr, entry, err := buildSandboxByAgentRuntime(agent.Namespace, agent.Name, "", time.Minute, 0, ifm)
+	require.NoError(t, err)
+	cr.Status.Conditions = []metav1.Condition{{Type: string(sandboxv1beta1.SandboxConditionReady), Status: metav1.ConditionTrue}}
+	sb := buildSandboxInfo(cr, "127.0.0.1", entry)
+	require.NotNil(t, cr.Spec.ShutdownTime)
+	require.Equal(t, cr.Spec.ShutdownTime.Time, sb.MaxExpiresAt)
+	require.WithinDuration(t, time.Now().Add(time.Minute), sb.ExpiresAt, 2*time.Second)
+
+	srv := newFakeServer()
+	srv.storeClient = &sessionMemStore{items: map[string]*types.SandboxInfo{sb.SessionID: sb}}
+	srv.setupRoutes()
+	patch := func(body string) int {
+		w := httptest.NewRecorder()
+		srv.router.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/v1/sandboxes/"+sb.SessionID+"/ttl", bytes.NewBufferString(body)))
+		return w.Code
+	}
+
+	require.Equal(t, http.StatusOK, patch(`{"ttl":300,"mode":"extend"}`))
+	assert.WithinDuration(t, time.Now().Add(5*time.Minute), sb.ExpiresAt, 2*time.Second)
+	require.Equal(t, http.StatusOK, patch(`{"ttl":10800,"mode":"extend"}`))
+	assert.Equal(t, sb.MaxExpiresAt, sb.ExpiresAt)
+	require.Equal(t, http.StatusOK, patch(`{"ttl":60,"mode":"extend"}`))
+	assert.Equal(t, sb.MaxExpiresAt, sb.ExpiresAt)
+	require.Equal(t, http.StatusOK, patch(`{"ttl":120,"mode":"set"}`))
+	assert.WithinDuration(t, time.Now().Add(2*time.Minute), sb.ExpiresAt, 2*time.Second)
+
+	before := sb.ExpiresAt
+	sb.OwnerID = "user-a"
+	require.Equal(t, http.StatusForbidden, patch(`{"ttl":600}`))
+	assert.Equal(t, before, sb.ExpiresAt)
 }

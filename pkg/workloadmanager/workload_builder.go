@@ -307,7 +307,7 @@ func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, r
 		sandboxName:  sandboxName,
 		sessionID:    sessionID,
 		ownerID:      ownerID,
-		ttl:          effectiveSessionTTL(requestedTTL, agentRuntimeObj.Spec.MaxSessionDuration),
+		ttl:          configuredMaxSessionDuration(agentRuntimeObj.Spec.MaxSessionDuration),
 		podSpec:      *podSpec,
 	}
 	// Apply labels and annotations from AgentRuntime template
@@ -320,8 +320,12 @@ func buildSandboxByAgentRuntime(namespace string, name string, ownerID string, r
 	idleTimeout := effectiveSessionIdleTimeout(requestedIdleTimeout, agentRuntimeObj.Spec.SessionTimeout, agentRuntimeObj.Spec.MaxSessionDuration)
 	buildParams.idleTimeout = idleTimeout
 
+	// Kubernetes enforces the hard cap. The store tracks the shorter, renewable TTL.
+	expiresAt := time.Now().Add(effectiveSessionTTL(requestedTTL, agentRuntimeObj.Spec.MaxSessionDuration))
 	sandbox := buildSandboxObject(buildParams)
 	entry := &sandboxEntry{
+		ExpiresAt:    expiresAt,
+		MaxExpiresAt: sandbox.Spec.ShutdownTime.Time,
 		Kind:         types.SandboxKind,
 		WorkloadKind: types.AgentRuntimeKind,
 		Ports:        agentRuntimeObj.Spec.Ports,

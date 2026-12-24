@@ -476,3 +476,24 @@ func TestServer_E2BDeleteSandbox(t *testing.T) {
 		t.Fatalf("expected 204, got %d (body: %s)", w.Code, w.Body.String())
 	}
 }
+
+func TestServer_E2BDataPlane(t *testing.T) {
+	s := &Server{config: &Config{}, e2bHandler: e2b.NewHandler(nil, nil)}
+	for _, tt := range []struct {
+		validator *OIDCValidator
+		want      int
+	}{
+		{nil, http.StatusForbidden},
+		{&OIDCValidator{}, http.StatusNotFound},
+	} {
+		s.oidcValidator = tt.validator
+		s.setupRoutes()
+		req := httptest.NewRequest(http.MethodPost, "/init", nil)
+		req.Host = "49983-03df556e-b335-4bfa-94e6-3d53adb81df9.example.org"
+		w := httptest.NewRecorder()
+		s.newHTTPServer("").Handler.ServeHTTP(w, req)
+		if w.Code != tt.want {
+			t.Errorf("OIDC enabled=%t: got %d, want %d", tt.validator != nil, w.Code, tt.want)
+		}
+	}
+}

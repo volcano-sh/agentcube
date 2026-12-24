@@ -132,6 +132,8 @@ func (s *Server) setupRoutes() {
 	v1Group.POST("/code-interpreter", s.handleCodeInterpreterCreate)
 	v1Group.PATCH("/code-interpreter/sessions/:sessionId/ttl", s.handleUpdateSessionTTL)
 	v1Group.DELETE("/code-interpreter/sessions/:sessionId", s.handleDeleteCodeInterpreterSession)
+	// sandbox management endpoints
+	v1Group.DELETE("/sandboxes/:sessionId", s.handleDeleteSandbox)
 }
 
 // Start starts the API server

@@ -19,6 +19,7 @@ package e2b
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -70,7 +71,7 @@ func (f *fakeStore) Close() error { return nil }
 
 func newTestEngine(st store.Store) *gin.Engine {
 	engine := gin.New()
-	NewHandler(st).RegisterRoutes(engine)
+	NewHandler(st, nil).RegisterRoutes(engine)
 	return engine
 }
 
@@ -140,5 +141,45 @@ func TestHandler_GetSandbox(t *testing.T) {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/"+id, nil))
 		assert.Equal(t, http.StatusNotFound, w.Code, id)
+	}
+}
+
+type fakeDeleter func(context.Context, string) (int, error)
+
+func (f fakeDeleter) DeleteSandbox(ctx context.Context, sandboxID string) (int, error) {
+	return f(ctx, sandboxID)
+}
+
+func TestHandler_DeleteSandbox(t *testing.T) {
+	cases := []struct {
+		name     string
+		deleter  SandboxDeleter
+		wantCode int
+		wantMsg  string
+	}{
+		{name: "200 maps to 204", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusOK, nil }), wantCode: http.StatusNoContent},
+		{name: "204 maps to 204", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusNoContent, nil }), wantCode: http.StatusNoContent},
+		{name: "404 maps to sandbox not found", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusNotFound, nil }), wantCode: http.StatusNotFound, wantMsg: "sandbox not found"},
+		{name: "403 preserved", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusForbidden, nil }), wantCode: http.StatusForbidden, wantMsg: http.StatusText(http.StatusForbidden)},
+		{name: "500 preserved", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusInternalServerError, nil }), wantCode: http.StatusInternalServerError, wantMsg: http.StatusText(http.StatusInternalServerError)},
+		{name: "transport error maps to 502", deleter: fakeDeleter(func(context.Context, string) (int, error) { return 0, errors.New("boom") }), wantCode: http.StatusBadGateway, wantMsg: "workload manager unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := gin.New()
+			NewHandler(&fakeStore{}, tc.deleter).RegisterRoutes(engine)
+
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil))
+			require.Equal(t, tc.wantCode, w.Code)
+			if tc.wantCode == http.StatusNoContent {
+				assert.Empty(t, w.Body.String())
+				return
+			}
+			var errResp ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
+			assert.Equal(t, tc.wantCode, errResp.Code)
+			assert.Equal(t, tc.wantMsg, errResp.Message)
+		})
 	}
 }

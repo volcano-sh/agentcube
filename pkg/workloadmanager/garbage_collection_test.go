@@ -46,6 +46,9 @@ func (nopStore) UpdateSandboxExpiry(_ context.Context, _ string, _ time.Time, _ 
 	return nil, nil
 }
 func (nopStore) DeleteSandboxBySessionID(_ context.Context, _ string) error { return nil }
+func (nopStore) ListAllActiveSandboxes(_ context.Context, _ string) ([]*types.SandboxInfo, error) {
+	return nil, nil
+}
 func (nopStore) ListActiveSandboxes(_ context.Context, _ string, _ string) ([]*types.SandboxInfo, error) {
 	return nil, nil
 }

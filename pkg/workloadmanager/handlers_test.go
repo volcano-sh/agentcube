@@ -80,6 +80,9 @@ func (f *fakeStore) DeleteSandboxBySessionID(_ context.Context, _ string) error 
 	f.deleteSessionCalls++
 	return nil
 }
+func (f *fakeStore) ListAllActiveSandboxes(_ context.Context, _ string) ([]*types.SandboxInfo, error) {
+	return nil, nil
+}
 func (f *fakeStore) ListActiveSandboxes(_ context.Context, _ string, _ string) ([]*types.SandboxInfo, error) {
 	return nil, nil
 }

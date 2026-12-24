@@ -55,6 +55,9 @@ func (f *fakeStore) UpdateSandboxExpiry(_ context.Context, _ string, _ time.Time
 	return nil, nil
 }
 func (f *fakeStore) DeleteSandboxBySessionID(_ context.Context, _ string) error { return nil }
+func (f *fakeStore) ListAllActiveSandboxes(_ context.Context, _ string) ([]*types.SandboxInfo, error) {
+	return nil, nil
+}
 func (f *fakeStore) ListActiveSandboxes(_ context.Context, _, _ string) ([]*types.SandboxInfo, error) {
 	return nil, nil
 }

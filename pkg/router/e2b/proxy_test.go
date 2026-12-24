@@ -41,12 +41,20 @@ const envdHost = "49983-" + testID + ".example.org:8080"
 
 type proxyStore struct {
 	*fakeStore
-	refreshed  string
+	refreshed  []string
+	lookupErr  error
 	refreshErr error
 }
 
+func (s *proxyStore) GetSandboxBySessionID(ctx context.Context, id string) (*types.SandboxInfo, error) {
+	if s.lookupErr != nil {
+		return nil, s.lookupErr
+	}
+	return s.fakeStore.GetSandboxBySessionID(ctx, id)
+}
+
 func (s *proxyStore) UpdateSessionLastActivity(_ context.Context, id string, _ time.Time) error {
-	s.refreshed = id
+	s.refreshed = append(s.refreshed, id)
 	return s.refreshErr
 }
 
@@ -71,6 +79,10 @@ func TestDataPlaneRouting(t *testing.T) {
 			st := newProxyStore()
 			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				assert.Equal(t, tt.target, r.Host)
+				assert.Equal(t, []string{testID}, st.refreshed)
+				assert.Equal(t, tt.host, r.Header.Get("X-Forwarded-Host"))
+				assert.Equal(t, "http", r.Header.Get("X-Forwarded-Proto"))
+				assert.Equal(t, "192.0.2.1", r.Header.Get("X-Forwarded-For"))
 				assert.Equal(t, "http://"+tt.target+tt.path, r.URL.String())
 				assert.Equal(t, "client-token", r.Header.Get("X-Access-Token"))
 				assert.Empty(t, r.Header.Get("Authorization"))
@@ -82,10 +94,12 @@ func TestDataPlaneRouting(t *testing.T) {
 			})
 			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader("payload"))
 			req.Host = tt.host
+			req.RemoteAddr = "192.0.2.1:1234"
+			req.Header.Set("X-Forwarded-For", "untrusted")
 			req.Header.Set("X-Access-Token", "client-token")
 			w := httptest.NewRecorder()
 			NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), transport).ServeHTTP(w, req)
-			assert.Equal(t, testID, st.refreshed)
+			assert.Equal(t, []string{testID, testID}, st.refreshed)
 			assert.Equal(t, http.StatusCreated, w.Code)
 			assert.Equal(t, "ok", w.Header().Get("X-Result"))
 			assert.Equal(t, "reply", w.Body.String())
@@ -149,6 +163,31 @@ func TestDataPlaneErrors(t *testing.T) {
 			NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), transport).ServeHTTP(w, req)
 			assert.Equal(t, tt.code, w.Code)
 			assert.NotContains(t, w.Body.String(), "private backend detail")
+		})
+	}
+}
+
+func TestDataPlaneStoreFailures(t *testing.T) {
+	unavailable := errors.New("store unavailable")
+	for _, tt := range []struct {
+		name                  string
+		lookupErr, refreshErr error
+		want                  int
+	}{
+		{"lookup failed", unavailable, nil, http.StatusInternalServerError},
+		{"refresh failed", nil, unavailable, http.StatusNoContent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newProxyStore()
+			st.lookupErr, st.refreshErr = tt.lookupErr, tt.refreshErr
+			transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+			})
+			req := httptest.NewRequest(http.MethodGet, "/files", nil)
+			req.Host = envdHost
+			w := httptest.NewRecorder()
+			NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), transport).ServeHTTP(w, req)
+			assert.Equal(t, tt.want, w.Code)
 		})
 	}
 }

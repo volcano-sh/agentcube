@@ -111,6 +111,7 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = target
 			pr.Out.Host = target
+			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			klog.V(2).Infof("E2B proxy for %s failed: %v", id, err)
@@ -118,6 +119,9 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 		},
 	}
 	proxy.ServeHTTP(w, r)
+	if err := h.storeClient.UpdateSessionLastActivity(ctx, id, time.Now()); err != nil {
+		klog.V(2).Infof("E2B activity refresh after proxying %s failed: %v", id, err)
+	}
 }
 
 func proxyError(w http.ResponseWriter, code int, message string) {

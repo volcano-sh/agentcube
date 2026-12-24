@@ -694,7 +694,9 @@ func TestBuildSandboxByCodeInterpreter_SuccessNoWarmPool(t *testing.T) {
 	if claim != nil {
 		t.Fatal("expected claim to be nil for non-warm pool path")
 	}
-	assert.WithinDuration(t, startedAt.Add(30*time.Minute), sandbox.Spec.ShutdownTime.Time, time.Second)
+	assert.WithinDuration(t, startedAt.Add(30*time.Minute), entry.ExpiresAt, time.Second)
+	assert.WithinDuration(t, startedAt.Add(4*time.Hour), entry.MaxExpiresAt, time.Second)
+	assert.WithinDuration(t, entry.MaxExpiresAt, sandbox.Spec.ShutdownTime.Time, time.Second)
 	assert.Equal(t, 5*time.Minute, entry.IdleTimeout)
 	assert.Equal(t, entry.IdleTimeout.String(), sandbox.Annotations[IdleTimeoutAnnotationKey])
 

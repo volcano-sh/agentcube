@@ -39,7 +39,7 @@ import (
 )
 
 var (
-	// errSandboxCreationTimeout is returned when the internal sandbox-ready wait exceeds the 2-minute deadline.
+	// errSandboxCreationTimeout is returned when creation exceeds the readiness deadline or session TTL.
 	errSandboxCreationTimeout = errors.New("sandbox creation timed out")
 
 	// errSandboxReadyWatcherNotRegistered is returned when direct sandbox creation starts without a readiness watcher.
@@ -217,11 +217,7 @@ func (s *Server) buildSandboxResources(sandboxReq *types.CreateSandboxRequest, o
 		sandbox, entry, err := buildSandboxByAgentRuntime(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), sandboxReq.RequestedIdleTimeout(), s.informers)
 		return sandbox, nil, entry, err
 	case types.CodeInterpreterKind:
-		sandbox, claim, entry, err := buildSandboxByCodeInterpreter(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), sandboxReq.RequestedIdleTimeout(), s.informers)
-		if err == nil {
-			applyCodeInterpreterRequestOptions(sandbox, claim, entry, sandboxReq)
-		}
-		return sandbox, claim, entry, err
+		return buildSandboxByCodeInterpreter(sandboxReq.Namespace, sandboxReq.Name, ownerID, sandboxReq.RequestedTTL(), sandboxReq.RequestedIdleTimeout(), s.informers)
 	default:
 		return nil, nil, nil, fmt.Errorf("unsupported kind %s", sandboxReq.Kind)
 	}
@@ -405,6 +401,34 @@ func (s *Server) waitForCreatedSandbox(ctx context.Context, dynamicClient dynami
 
 // createSandbox performs sandbox creation and returns the response payload or an error with an HTTP status code.
 func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, sandboxEntry *sandboxEntry, resultChan <-chan SandboxStatusUpdate) (*types.CreateSandboxResponse, error) {
+	storeCacheInfo, err := s.provisionSandbox(ctx, dynamicClient, sandbox, sandboxClaim, sandboxEntry, resultChan, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &types.CreateSandboxResponse{
+		Kind:        storeCacheInfo.Kind,
+		SessionID:   storeCacheInfo.SessionID,
+		SandboxID:   storeCacheInfo.SandboxID,
+		SandboxName: storeCacheInfo.Name,
+		EntryPoints: storeCacheInfo.EntryPoints,
+		OwnerID:     storeCacheInfo.OwnerID,
+		CreatedAt:   storeCacheInfo.CreatedAt,
+		ExpiresAt:   storeCacheInfo.ExpiresAt,
+		Metadata:    storeCacheInfo.Metadata,
+	}, nil
+}
+
+// provisionSandbox creates the K8s resource, waits for readiness, runs an optional
+// postReady hook (rolling back on any error), and marks the session ready in store.
+func (s *Server) provisionSandbox(
+	ctx context.Context,
+	dynamicClient dynamic.Interface,
+	sandbox *sandboxv1beta1.Sandbox,
+	sandboxClaim *extensionsv1beta1.SandboxClaim,
+	sandboxEntry *sandboxEntry,
+	resultChan <-chan SandboxStatusUpdate,
+	postReady func(ctx context.Context, podIP string, info *types.SandboxInfo) error,
+) (*types.SandboxInfo, error) {
 	placeholder := buildSandboxPlaceHolder(sandbox, sandboxEntry)
 	if err := s.storeClient.StoreSandbox(ctx, placeholder); err != nil {
 		if isContextError(err) {
@@ -414,7 +438,7 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 	}
 
 	// Register rollback right after the placeholder is stored so that a K8s
-	// creation failure does not leave an orphaned store entry.
+	// creation or initialization failure does not leave an orphaned store entry.
 	needRollbackSandbox := true
 	defer func() {
 		if !needRollbackSandbox {
@@ -451,26 +475,24 @@ func (s *Server) createSandbox(ctx context.Context, dynamicClient dynamic.Interf
 		storeCacheInfo.CreatedAt = placeholder.CreatedAt
 	}
 
-	response := &types.CreateSandboxResponse{
-		Kind:        storeCacheInfo.Kind,
-		SessionID:   sandboxEntry.SessionID,
-		SandboxID:   storeCacheInfo.SandboxID,
-		SandboxName: storeCacheInfo.Name,
-		EntryPoints: storeCacheInfo.EntryPoints,
-		OwnerID:     sandboxEntry.OwnerID,
-		CreatedAt:   storeCacheInfo.CreatedAt,
-		ExpiresAt:   storeCacheInfo.ExpiresAt,
-		Metadata:    storeCacheInfo.Metadata,
+	if postReady != nil {
+		if err := postReady(ctx, podIP, storeCacheInfo); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := s.markSandboxAsReady(ctx, storeCacheInfo); err != nil {
 		return nil, err
 	}
 
+	if !storeCacheInfo.ExpiresAt.After(time.Now()) {
+		return nil, errSandboxCreationTimeout
+	}
+
 	needRollbackSandbox = false
 	klog.V(2).Infof("init sandbox %s/%s successfully, kind: %s, sessionID: %s", createdSandbox.Namespace,
 		createdSandbox.Name, createdSandbox.Kind, sandboxEntry.SessionID)
-	return response, nil
+	return storeCacheInfo, nil
 }
 
 func (s *Server) markSandboxAsReady(ctx context.Context, storeCacheInfo *types.SandboxInfo) error {
@@ -494,22 +516,23 @@ func (s *Server) markSandboxAsReady(ctx context.Context, storeCacheInfo *types.S
 
 // rollbackSandboxCreation deletes the sandbox (or sandbox claim) and its store
 // placeholder when creation fails. It runs in a fresh context so that a
-// canceled request context does not prevent cleanup.
+// canceled request context does not prevent cleanup. If Kubernetes deletion
+// fails, keep the session so GC can retry when it expires.
 func (s *Server) rollbackSandboxCreation(dynamicClient dynamic.Interface, sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, sessionID string) {
 	ctxTimeout, cancel := context.WithTimeout(context.Background(), storeCleanupTimeout)
 	defer cancel()
 	if sandboxClaim != nil {
 		if err := deleteSandboxClaim(ctxTimeout, dynamicClient, sandboxClaim.Namespace, sandboxClaim.Name); err != nil {
 			klog.Infof("sandbox claim %s/%s rollback failed: %v", sandboxClaim.Namespace, sandboxClaim.Name, err)
-		} else {
-			klog.Infof("sandbox claim %s/%s rollback succeeded", sandboxClaim.Namespace, sandboxClaim.Name)
+			return
 		}
+		klog.Infof("sandbox claim %s/%s rollback succeeded", sandboxClaim.Namespace, sandboxClaim.Name)
 	} else {
 		if err := deleteSandbox(ctxTimeout, dynamicClient, sandbox.Namespace, sandbox.Name); err != nil {
 			klog.Infof("sandbox %s/%s rollback failed: %v", sandbox.Namespace, sandbox.Name, err)
-		} else {
-			klog.Infof("sandbox %s/%s rollback succeeded", sandbox.Namespace, sandbox.Name)
+			return
 		}
+		klog.Infof("sandbox %s/%s rollback succeeded", sandbox.Namespace, sandbox.Name)
 	}
 	if delErr := s.storeClient.DeleteSandboxBySessionID(ctxTimeout, sessionID); delErr != nil {
 		klog.Infof("sandbox %s/%s store placeholder cleanup failed: %v", sandbox.Namespace, sandbox.Name, delErr)

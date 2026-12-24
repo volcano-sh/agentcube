@@ -350,6 +350,10 @@ func buildCodeInterpreterEnvVars(templateEnv []corev1.EnvVar, authMode runtimev1
 }
 
 func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string, ownerID string, requestedTTL, requestedIdleTimeout time.Duration, informer *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
+	return buildCodeInterpreterSandbox(namespace, codeInterpreterName, ownerID, requestedTTL, requestedIdleTimeout, 8080, informer)
+}
+
+func buildCodeInterpreterSandbox(namespace string, codeInterpreterName string, ownerID string, requestedTTL, requestedIdleTimeout time.Duration, defaultPort uint32, informer *Informers) (*sandboxv1beta1.Sandbox, *extensionsv1beta1.SandboxClaim, *sandboxEntry, error) {
 	codeInterpreterObj, err := informer.CodeInterpreterLister.CodeInterpreters(namespace).Get(codeInterpreterName)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -371,21 +375,20 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 	now := time.Now()
 	maxDuration := configuredMaxSessionDuration(codeInterpreterObj.Spec.MaxSessionDuration)
 	sandboxEntry := &sandboxEntry{
-		Kind:               types.SandboxKind,
-		WorkloadKind:       types.CodeInterpreterKind,
-		Ports:              codeInterpreterObj.Spec.Ports,
-		SessionID:          sessionID,
-		IdleTimeout:        idleTimeout,
-		MaxSessionDuration: maxDuration,
-		ExpiresAt:          now.Add(effectiveTTL),
-		MaxExpiresAt:       now.Add(maxDuration),
+		Kind:         types.SandboxKind,
+		WorkloadKind: types.CodeInterpreterKind,
+		Ports:        codeInterpreterObj.Spec.Ports,
+		SessionID:    sessionID,
+		IdleTimeout:  idleTimeout,
+		ExpiresAt:    now.Add(effectiveTTL),
+		MaxExpiresAt: now.Add(maxDuration),
 	}
 
 	// Set default port for code interpreter if not configured
 	if len(sandboxEntry.Ports) == 0 {
 		sandboxEntry.Ports = []runtimev1alpha1.TargetPort{
 			{
-				Port:       8080,
+				Port:       defaultPort,
 				Protocol:   runtimev1alpha1.ProtocolTypeHTTP,
 				PathPrefix: "/",
 			},
@@ -456,26 +459,9 @@ func buildSandboxByCodeInterpreter(namespace string, codeInterpreterName string,
 		podLabels:      codeInterpreterObj.Spec.Template.Labels,
 		podAnnotations: codeInterpreterObj.Spec.Template.Annotations,
 		idleTimeout:    idleTimeout,
-		ttl:            effectiveTTL,
+		// The store tracks the renewable session TTL. Kubernetes enforces the hard limit.
+		ttl: maxDuration,
 	}
 	sandbox := buildSandboxObject(buildParams)
 	return sandbox, nil, sandboxEntry, nil
-}
-
-func applyCodeInterpreterRequestOptions(sandbox *sandboxv1beta1.Sandbox, sandboxClaim *extensionsv1beta1.SandboxClaim, entry *sandboxEntry, req *types.CreateSandboxRequest) {
-	if entry == nil || req == nil {
-		return
-	}
-
-	// For directly created CodeInterpreter sessions where TTL can be extended up to MaxSessionDuration,
-	// set the Kubernetes Sandbox ShutdownTime to MaxSessionDuration as a cluster safety cap
-	// while keeping the active deadline in the session store.
-	if sandbox != nil && sandboxClaim == nil {
-		maxDuration := entry.MaxSessionDuration
-		if maxDuration <= 0 {
-			maxDuration = DefaultSandboxTTL
-		}
-		capTime := metav1.NewTime(time.Now().Add(maxDuration))
-		sandbox.Spec.ShutdownTime = &capTime
-	}
 }

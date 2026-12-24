@@ -18,6 +18,7 @@ package types
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,6 +107,73 @@ type CreateSandboxResponse struct {
 	CreatedAt   time.Time           `json:"createdAt,omitempty"`
 	ExpiresAt   time.Time           `json:"expiresAt,omitempty"`
 	Metadata    map[string]string   `json:"metadata,omitempty"`
+}
+
+// CreateE2BSandboxRequest defines the WorkloadManager request payload for
+// creating an E2B-compatible sandbox backed by a CodeInterpreter template.
+type CreateE2BSandboxRequest struct {
+	TemplateID  string            `json:"templateId"`
+	Namespace   string            `json:"namespace,omitempty"`
+	TTL         *int64            `json:"ttl,omitempty"`
+	IdleTimeout *int64            `json:"idleTimeout,omitempty"`
+	EnvVars     map[string]string `json:"envVars,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+}
+
+// CreateE2BSandboxResponse defines the WorkloadManager response payload for
+// an initialized E2B-compatible sandbox.
+type CreateE2BSandboxResponse struct {
+	SessionID       string            `json:"sessionId"`
+	TemplateID      string            `json:"templateId"`
+	EnvdVersion     string            `json:"envdVersion"`
+	EnvdAccessToken string            `json:"envdAccessToken,omitempty"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	ExpiresAt       time.Time         `json:"expiresAt"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+}
+
+// Validate checks CreateE2BSandboxRequest fields.
+func (r *CreateE2BSandboxRequest) Validate() error {
+	if strings.TrimSpace(r.TemplateID) == "" {
+		return fmt.Errorf("templateId is required")
+	}
+	if r.TTL != nil {
+		if err := validateDurationSeconds("ttl", *r.TTL); err != nil {
+			return err
+		}
+	}
+	if r.IdleTimeout != nil {
+		if err := validateDurationSeconds("idleTimeout", *r.IdleTimeout); err != nil {
+			return err
+		}
+	}
+	if err := validateMetadata(r.Metadata); err != nil {
+		return err
+	}
+	for k := range r.EnvVars {
+		if k == "" {
+			return fmt.Errorf("envVars key cannot be empty")
+		}
+	}
+	return nil
+}
+
+// RequestedTTL returns the requested session lifetime, or zero when the
+// client left lifetime selection to the workload configuration.
+func (r *CreateE2BSandboxRequest) RequestedTTL() time.Duration {
+	if r.TTL == nil {
+		return 0
+	}
+	return time.Duration(*r.TTL) * time.Second
+}
+
+// RequestedIdleTimeout returns the requested session idle timeout, or zero
+// when the client left idle timeout selection to the workload configuration.
+func (r *CreateE2BSandboxRequest) RequestedIdleTimeout() time.Duration {
+	if r.IdleTimeout == nil {
+		return 0
+	}
+	return time.Duration(*r.IdleTimeout) * time.Second
 }
 
 type UpdateSandboxTTLRequest struct {

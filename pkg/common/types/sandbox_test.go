@@ -312,3 +312,42 @@ func TestCreateSandboxRequest_ValidateMetadata(t *testing.T) {
 	}
 	assert.ErrorContains(t, base(tooMany).Validate(), "exceeds maximum")
 }
+
+func TestCreateE2BSandboxRequest_ValidateAndDurations(t *testing.T) {
+	assert.Zero(t, (&CreateE2BSandboxRequest{}).RequestedTTL())
+	assert.Zero(t, (&CreateE2BSandboxRequest{}).RequestedIdleTimeout())
+
+	req := &CreateE2BSandboxRequest{
+		TemplateID:  "e2b-ci",
+		TTL:         ptr.To[int64](300),
+		IdleTimeout: ptr.To[int64](120),
+		EnvVars:     map[string]string{"FOO": "bar"},
+		Metadata:    map[string]string{"env": "test"},
+	}
+	assert.NoError(t, req.Validate())
+	assert.Equal(t, 300*time.Second, req.RequestedTTL())
+	assert.Equal(t, 120*time.Second, req.RequestedIdleTimeout())
+
+	tests := []struct {
+		name     string
+		mutate   func(*CreateE2BSandboxRequest)
+		errorMsg string
+	}{
+		{name: "empty templateId", mutate: func(r *CreateE2BSandboxRequest) { r.TemplateID = "" }, errorMsg: "templateId is required"},
+		{name: "whitespace templateId", mutate: func(r *CreateE2BSandboxRequest) { r.TemplateID = "   " }, errorMsg: "templateId is required"},
+		{name: "zero ttl", mutate: func(r *CreateE2BSandboxRequest) { r.TTL = ptr.To[int64](0) }, errorMsg: "ttl must be greater than zero"},
+		{name: "overflow ttl", mutate: func(r *CreateE2BSandboxRequest) { r.TTL = ptr.To[int64](1 << 62) }, errorMsg: "ttl exceeds the maximum supported duration"},
+		{name: "zero idleTimeout", mutate: func(r *CreateE2BSandboxRequest) { r.IdleTimeout = ptr.To[int64](0) }, errorMsg: "idleTimeout must be greater than zero"},
+		{name: "overflow idleTimeout", mutate: func(r *CreateE2BSandboxRequest) { r.IdleTimeout = ptr.To[int64](1 << 62) }, errorMsg: "idleTimeout exceeds the maximum supported duration"},
+		{name: "empty envVars key", mutate: func(r *CreateE2BSandboxRequest) { r.EnvVars = map[string]string{"": "val"} }, errorMsg: "envVars key cannot be empty"},
+		{name: "empty metadata key", mutate: func(r *CreateE2BSandboxRequest) { r.Metadata = map[string]string{"": "val"} }, errorMsg: "metadata key cannot be empty"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &CreateE2BSandboxRequest{TemplateID: "e2b-ci"}
+			tt.mutate(r)
+			assert.ErrorContains(t, r.Validate(), tt.errorMsg)
+		})
+	}
+}

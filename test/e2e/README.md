@@ -60,6 +60,25 @@ E2E_CLEAN_CLUSTER=false ./test/e2e/run_e2e.sh
 E2E_SKIP_SETUP=true ./test/e2e/run_e2e.sh
 ```
 
+### E2B Python SDK (optional)
+
+Run this suite separately against an AgentCube cluster with Router OIDC disabled.
+Build and load the [E2B runtime](../../example/e2b-code-interpreter/README.md)
+for the node architecture. The local machine must resolve `*.ac.localhost` to loopback.
+
+```bash
+kubectl apply -f example/e2b-code-interpreter/code-interpreter.yaml
+kubectl -n agentcube port-forward svc/agentcube-router 8081:8080
+
+# In another terminal at the repository root
+uv run test/e2e/e2b_sdk.py -v
+```
+
+The example uses a warm pool. To test cold starts, apply the manifest with
+`warmPoolSize: 0` and rerun the suite. Set `ROUTER_LOCAL_PORT` if using a
+different local port. The SDK connects over HTTP through the same port-forward
+for both envd and Jupyter, using the sandbox ID and port in the Host header.
+
 ## Test Cases
 
 ### Go Tests (`e2e_test.go`)

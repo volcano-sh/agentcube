@@ -448,6 +448,7 @@ func TestServer_E2BDisabledWhenOIDCEnabled(t *testing.T) {
 	s.setupRoutes()
 
 	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/v2/sandboxes", nil),
 		httptest.NewRequest(http.MethodGet, "/sandboxes/sess-1", nil),
 		httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil),
 		httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout", nil),

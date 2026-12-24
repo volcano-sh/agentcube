@@ -65,6 +65,33 @@ func TestIdleExpiry(t *testing.T) {
 		}
 	})
 
+	t.Run("reconnect advances idle expiry even when no TTL extension is needed", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Second)
+		sb := newTestSandbox("sandbox", "session", now.Add(time.Hour))
+		sb.CreatedAt = now.Add(-590 * time.Second)
+		sb.MaxExpiresAt = now.Add(2 * time.Hour)
+		sb.IdleTimeout.Duration = 10 * time.Minute
+		require.NoError(t, client.StoreSandbox(ctx, sb))
+		require.NoError(t, client.UpdateSessionLastActivity(ctx, sb.SessionID, sb.CreatedAt))
+		before, err := mr.ZScore("session:idle_expiry", sb.SessionID)
+		require.NoError(t, err)
+		require.Equal(t, now.Add(10*time.Second).Unix(), int64(before))
+
+		_, err = client.UpdateSandboxExpiry(ctx, sb.SessionID, now.Add(5*time.Minute), true)
+		require.NoError(t, err)
+		require.NoError(t, client.UpdateSessionLastActivity(ctx, sb.SessionID, now))
+		after, err := mr.ZScore("session:idle_expiry", sb.SessionID)
+		require.NoError(t, err)
+		require.Equal(t, now.Add(10*time.Minute).Unix(), int64(after))
+		got, err := client.GetSandboxBySessionID(ctx, sb.SessionID)
+		require.NoError(t, err)
+		require.Equal(t, sb.ExpiresAt, got.ExpiresAt)
+		require.Equal(t, sb.MaxExpiresAt, got.MaxExpiresAt)
+	})
+
 	t.Run("long timeouts cannot starve eligible sessions", func(t *testing.T) {
 		client, _ := setup(t)
 		t.Cleanup(func() { _ = client.Close() })

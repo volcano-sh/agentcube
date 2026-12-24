@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/volcano-sh/agentcube/pkg/router/e2b"
 )
@@ -445,12 +447,15 @@ func TestServer_E2BDisabledWhenOIDCEnabled(t *testing.T) {
 	}
 	s.setupRoutes()
 
-	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/sandboxes/sess-1", nil),
+		httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil),
+		httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout", nil),
+		httptest.NewRequest(http.MethodPost, "/v2/sandboxes/sess-1/connect", nil),
+	} {
 		w := httptest.NewRecorder()
-		s.engine.ServeHTTP(w, httptest.NewRequest(method, "/sandboxes/sess-1", nil))
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("expected 404 for %s when OIDC is enabled, got %d", method, w.Code)
-		}
+		s.engine.ServeHTTP(w, req)
+		require.Equal(t, http.StatusNotFound, w.Code, "%s %s", req.Method, req.URL.Path)
 	}
 }
 
@@ -496,4 +501,26 @@ func TestServer_E2BDataPlane(t *testing.T) {
 			t.Errorf("OIDC enabled=%t: got %d, want %d", tt.validator != nil, w.Code, tt.want)
 		}
 	}
+}
+
+func TestServer_E2BSetTimeout(t *testing.T) {
+	wm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPatch, r.Method)
+		assert.Equal(t, "/v1/sandboxes/sess-1/ttl", r.URL.RequestURI())
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.JSONEq(t, `{"ttl":60,"mode":"set"}`, string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wm.Close()
+
+	client := &workloadManagerClient{baseURL: wm.URL, httpClient: wm.Client()}
+	s := &Server{config: &Config{}, e2bHandler: e2b.NewHandler(nil, client)}
+	s.setupRoutes()
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout?namespace=other", strings.NewReader(`{"timeout":60}`))
+	s.engine.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code)
 }

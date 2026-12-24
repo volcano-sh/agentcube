@@ -471,7 +471,9 @@ func TestBuildSandboxByAgentRuntime_Success(t *testing.T) {
 	if sandbox.Spec.ShutdownTime == nil {
 		t.Error("expected shutdown time to be set")
 	}
-	assert.WithinDuration(t, startedAt.Add(time.Hour), sandbox.Spec.ShutdownTime.Time, time.Second)
+	assert.WithinDuration(t, startedAt.Add(time.Hour), entry.ExpiresAt, time.Second)
+	assert.WithinDuration(t, startedAt.Add(2*time.Hour), sandbox.Spec.ShutdownTime.Time, time.Second)
+	assert.Equal(t, sandbox.Spec.ShutdownTime.Time, entry.MaxExpiresAt)
 
 	// Validate Entry
 	if entry.Kind != types.SandboxKind {

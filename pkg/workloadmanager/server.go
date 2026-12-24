@@ -130,9 +130,10 @@ func (s *Server) setupRoutes() {
 	v1Group.DELETE("/agent-runtime/sessions/:sessionId", s.handleDeleteAgentRuntimeSession)
 	// code interpreter management endpoints
 	v1Group.POST("/code-interpreter", s.handleCodeInterpreterCreate)
-	v1Group.PATCH("/code-interpreter/sessions/:sessionId/ttl", s.handleUpdateSessionTTL)
+	v1Group.PATCH("/code-interpreter/sessions/:sessionId/ttl", s.handleUpdateCodeInterpreterSessionTTL)
 	v1Group.DELETE("/code-interpreter/sessions/:sessionId", s.handleDeleteCodeInterpreterSession)
-	// sandbox management endpoints
+
+	v1Group.PATCH("/sandboxes/:sessionId/ttl", s.handleUpdateSandboxTTL)
 	v1Group.DELETE("/sandboxes/:sessionId", s.handleDeleteSandbox)
 }
 

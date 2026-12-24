@@ -535,66 +535,90 @@ func authorizeSessionAccess(c *gin.Context, sandbox *types.SandboxInfo, callerOw
 	return true
 }
 
-func requireSandboxOwnerID(c *gin.Context) (string, bool) {
+func sandboxOwnerID(c *gin.Context) (string, bool) {
 	ownerID, statusCode, errMsg := resolveSandboxOwnerID(c.Request)
 	if statusCode != 0 {
 		respondError(c, statusCode, errMsg)
 		return "", false
 	}
-	if ownerID == "" {
-		respondError(c, http.StatusUnauthorized, "verified owner identity is required")
-		return "", false
-	}
 	return ownerID, true
 }
 
-// handleUpdateSessionTTL updates or extends a session's ExpiresAt, capped by MaxSessionDuration.
-func (s *Server) handleUpdateSessionTTL(c *gin.Context) {
-	sessionID := c.Param("sessionId")
-	ownerID, ok := requireSandboxOwnerID(c)
+func (s *Server) handleUpdateCodeInterpreterSessionTTL(c *gin.Context) {
+	ownerID, ok := sandboxOwnerID(c)
 	if !ok {
 		return
 	}
+	if ownerID == "" {
+		respondError(c, http.StatusUnauthorized, "verified owner identity is required")
+		return
+	}
 
+	sandbox, req := s.loadTTLUpdate(c)
+	if sandbox == nil {
+		return
+	}
+	if sandbox.WorkloadKind != types.CodeInterpreterKind {
+		respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", c.Param("sessionId")))
+		return
+	}
+	s.updateSandboxTTL(c, sandbox, ownerID, req)
+}
+
+func (s *Server) handleUpdateSandboxTTL(c *gin.Context) {
+	ownerID, ok := sandboxOwnerID(c)
+	if !ok {
+		return
+	}
+	sandbox, req := s.loadTTLUpdate(c)
+	if sandbox == nil {
+		return
+	}
+	s.updateSandboxTTL(c, sandbox, ownerID, req)
+}
+
+func (s *Server) loadTTLUpdate(c *gin.Context) (*types.SandboxInfo, *types.UpdateSandboxTTLRequest) {
 	var req types.UpdateSandboxTTLRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, "Invalid request body")
-		return
+		return nil, nil
 	}
 	if err := req.Validate(); err != nil {
 		respondError(c, http.StatusBadRequest, err.Error())
-		return
+		return nil, nil
 	}
 
-	ctx := c.Request.Context()
-	sandbox, err := s.storeClient.GetSandboxBySessionID(ctx, sessionID)
+	sessionID := c.Param("sessionId")
+	sandbox, err := s.storeClient.GetSandboxBySessionID(c.Request.Context(), sessionID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", sessionID))
-			return
+			return nil, nil
 		}
 		klog.Errorf("get sandbox from store by sessionID %s failed: %v", sessionID, err)
 		respondError(c, http.StatusInternalServerError, "internal server error")
-		return
+		return nil, nil
 	}
 
-	if sandbox.WorkloadKind != types.CodeInterpreterKind {
-		respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", sessionID))
-		return
-	}
+	return sandbox, &req
+}
+
+func (s *Server) updateSandboxTTL(c *gin.Context, sandbox *types.SandboxInfo, ownerID string, req *types.UpdateSandboxTTLRequest) {
+	sessionID := c.Param("sessionId")
 	if !authorizeSessionAccess(c, sandbox, ownerID) {
 		return
 	}
-	if !sandbox.ExpiresAt.After(time.Now()) {
+	now := time.Now()
+	if !sandbox.ExpiresAt.After(now) {
 		respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s has expired", sessionID))
 		return
 	}
-	if sandbox.Status != "ready" {
+	if sandbox.Status != types.SandboxStatusReady {
 		respondError(c, http.StatusConflict, fmt.Sprintf("Session ID %s is not ready", sessionID))
 		return
 	}
 
-	newExpiresAt := time.Now().Add(req.RequestedTTL())
+	newExpiresAt := now.Add(req.RequestedTTL())
 	maxExpiresAt := sandbox.MaxExpiresAt
 	if maxExpiresAt.IsZero() {
 		// Pre-upgrade sessions lack a stored hard cap; do not extend beyond their current expiry.
@@ -604,7 +628,7 @@ func (s *Server) handleUpdateSessionTTL(c *gin.Context) {
 		newExpiresAt = maxExpiresAt
 	}
 
-	updated, err := s.storeClient.UpdateSandboxExpiry(ctx, sessionID, newExpiresAt, req.Mode == "extend")
+	updated, err := s.storeClient.UpdateSandboxExpiry(c.Request.Context(), sessionID, newExpiresAt, req.Mode == "extend")
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", sessionID))

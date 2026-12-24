@@ -19,6 +19,7 @@ package e2b
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -32,8 +33,9 @@ import (
 const (
 	// defaultClientID is a placeholder for the deprecated ClientID field.
 	// E2B SDK still checks this field; empty value causes SDK error.
-	defaultClientID     = "agentcube-client"
-	sandboxStateRunning = "running"
+	defaultClientID              = "agentcube-client"
+	sandboxStateRunning          = "running"
+	defaultConnectTimeoutSeconds = 300
 )
 
 // ErrorResponse matches the E2B OpenAPI Error schema.
@@ -61,22 +63,23 @@ type SandboxDetail struct {
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
-// SandboxDeleter deletes a sandbox in WorkloadManager and returns its HTTP status code.
-type SandboxDeleter interface {
+// WorkloadManager handles sandbox mutations and returns their HTTP status codes.
+type WorkloadManager interface {
 	DeleteSandbox(ctx context.Context, sandboxID string) (int, error)
+	UpdateSandboxTTL(ctx context.Context, sandboxID string, req types.UpdateSandboxTTLRequest) (int, error)
 }
 
 // Handler serves the E2B control-plane HTTP API.
 type Handler struct {
 	storeClient store.Store
-	deleter     SandboxDeleter
+	wmClient    WorkloadManager
 }
 
 // NewHandler creates a new E2B control-plane handler.
-func NewHandler(storeClient store.Store, deleter SandboxDeleter) *Handler {
+func NewHandler(storeClient store.Store, wmClient WorkloadManager) *Handler {
 	return &Handler{
 		storeClient: storeClient,
-		deleter:     deleter,
+		wmClient:    wmClient,
 	}
 }
 
@@ -84,52 +87,123 @@ func NewHandler(storeClient store.Store, deleter SandboxDeleter) *Handler {
 func (h *Handler) RegisterRoutes(engine *gin.Engine) {
 	engine.GET("/health", h.handleHealth)
 
-	sandboxes := engine.Group("/sandboxes")
-	sandboxes.Use(gin.Logger(), gin.Recovery())
-	sandboxes.GET("/:sandboxID", h.handleGetSandbox)
-	sandboxes.DELETE("/:sandboxID", h.handleDeleteSandbox)
+	api := engine.Group("", gin.Logger(), gin.Recovery())
+	api.GET("/sandboxes/:sandboxID", h.respondSandboxDetail)
+	api.DELETE("/sandboxes/:sandboxID", h.handleDeleteSandbox)
+	api.POST("/sandboxes/:sandboxID/timeout", h.handleSetTimeout)
+	api.POST("/v2/sandboxes/:sandboxID/connect", h.handleConnect)
+}
+
+func (h *Handler) handleSetTimeout(c *gin.Context) {
+	req := bindTTL(c, types.UpdateSandboxTTLRequest{Mode: "set"})
+	if req == nil {
+		return
+	}
+	status, err := h.wmClient.UpdateSandboxTTL(c.Request.Context(), c.Param("sandboxID"), *req)
+	if checkWMResponse(c, status, err) {
+		c.Status(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) handleConnect(c *gin.Context) {
+	req := bindTTL(c, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: defaultConnectTimeoutSeconds})
+	if req == nil {
+		return
+	}
+	sb := h.activeSandbox(c)
+	if sb == nil {
+		return
+	}
+	if sb.EnvdVersion == "" {
+		respondError(c, http.StatusNotFound, "sandbox not found")
+		return
+	}
+
+	ctx := c.Request.Context()
+	status, err := h.wmClient.UpdateSandboxTTL(ctx, sb.SessionID, *req)
+	if !checkWMResponse(c, status, err) {
+		return
+	}
+	if err := h.storeClient.UpdateSessionLastActivity(ctx, sb.SessionID, time.Now()); err != nil {
+		respondStoreError(c, sb.SessionID, err)
+		return
+	}
+	h.respondSandboxDetail(c)
+}
+
+func bindTTL(c *gin.Context, req types.UpdateSandboxTTLRequest) *types.UpdateSandboxTTLRequest {
+	var body struct {
+		Timeout *int64 `json:"timeout"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+		respondError(c, http.StatusBadRequest, "invalid request body")
+		return nil
+	}
+	if body.Timeout != nil {
+		req.TTL = *body.Timeout
+	}
+	if err := req.Validate(); err != nil {
+		respondError(c, http.StatusBadRequest, "invalid timeout")
+		return nil
+	}
+	return &req
 }
 
 func (h *Handler) handleDeleteSandbox(c *gin.Context) {
-	status, err := h.deleter.DeleteSandbox(c.Request.Context(), c.Param("sandboxID"))
+	status, err := h.wmClient.DeleteSandbox(c.Request.Context(), c.Param("sandboxID"))
+	if checkWMResponse(c, status, err) {
+		c.Status(http.StatusNoContent)
+	}
+}
+
+func checkWMResponse(c *gin.Context, status int, err error) bool {
 	if err != nil {
-		klog.Errorf("E2B delete sandbox %s failed: %v", c.Param("sandboxID"), err)
+		klog.Errorf("E2B %s %s failed: %v", c.Request.Method, c.Request.URL.Path, err)
 		respondError(c, http.StatusBadGateway, "workload manager unavailable")
-		return
+		return false
 	}
 	switch status {
 	case http.StatusOK, http.StatusNoContent:
-		c.Status(http.StatusNoContent)
+		return true
 	case http.StatusNotFound:
 		respondError(c, http.StatusNotFound, "sandbox not found")
 	default:
 		respondError(c, status, http.StatusText(status))
 	}
+	return false
 }
 
 func (h *Handler) handleHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func (h *Handler) handleGetSandbox(c *gin.Context) {
+func (h *Handler) respondSandboxDetail(c *gin.Context) {
+	if sb := h.activeSandbox(c); sb != nil {
+		c.JSON(http.StatusOK, toSandboxDetail(sb))
+	}
+}
+
+func (h *Handler) activeSandbox(c *gin.Context) *types.SandboxInfo {
 	sandboxID := c.Param("sandboxID")
 	sb, err := h.storeClient.GetSandboxBySessionID(c.Request.Context(), sandboxID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			respondError(c, http.StatusNotFound, "sandbox not found")
-			return
-		}
-		klog.Errorf("E2B get sandbox %s failed: %v", sandboxID, err)
-		respondError(c, http.StatusInternalServerError, "internal server error")
-		return
+		respondStoreError(c, sandboxID, err)
+		return nil
 	}
-
 	if sb == nil || !sb.IsActive(time.Now()) {
+		respondError(c, http.StatusNotFound, "sandbox not found")
+		return nil
+	}
+	return sb
+}
+
+func respondStoreError(c *gin.Context, id string, err error) {
+	if errors.Is(err, store.ErrNotFound) {
 		respondError(c, http.StatusNotFound, "sandbox not found")
 		return
 	}
-
-	c.JSON(http.StatusOK, toSandboxDetail(sb))
+	klog.Errorf("E2B %s %s: store error for sandbox %s: %v", c.Request.Method, c.Request.URL.Path, id, err)
+	respondError(c, http.StatusInternalServerError, "internal server error")
 }
 
 func toSandboxDetail(sb *types.SandboxInfo) SandboxDetail {

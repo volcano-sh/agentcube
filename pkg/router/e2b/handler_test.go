@@ -22,6 +22,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,7 +40,9 @@ func init() {
 }
 
 type fakeStore struct {
-	byID map[string]*types.SandboxInfo
+	byID         map[string]*types.SandboxInfo
+	mu           sync.Mutex
+	idleDeadline time.Time
 }
 
 func (f *fakeStore) Ping(_ context.Context) error { return nil }
@@ -67,14 +71,21 @@ func (f *fakeStore) ListExpiredSandboxes(_ context.Context, _ time.Time, _ int64
 func (f *fakeStore) ListInactiveSandboxes(_ context.Context, _ time.Time, _ int64) ([]*types.SandboxInfo, error) {
 	return nil, nil
 }
-func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, _ string, _ time.Time) error {
+func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, id string, at time.Time) error {
+	sb, ok := f.byID[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	f.mu.Lock()
+	f.idleDeadline = sb.IdleExpiryTime(at)
+	f.mu.Unlock()
 	return nil
 }
 func (f *fakeStore) Close() error { return nil }
 
-func newTestEngine(st store.Store) *gin.Engine {
+func newTestEngine(st store.Store, wm WorkloadManager) *gin.Engine {
 	engine := gin.New()
-	NewHandler(st, nil).RegisterRoutes(engine)
+	NewHandler(st, wm).RegisterRoutes(engine)
 	return engine
 }
 
@@ -94,7 +105,7 @@ func makeE2BSandbox(id string, createdAt, expiresAt time.Time) *types.SandboxInf
 }
 
 func TestHandler_Health(t *testing.T) {
-	engine := newTestEngine(&fakeStore{})
+	engine := newTestEngine(nil, nil)
 
 	w := httptest.NewRecorder()
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -116,7 +127,7 @@ func TestHandler_GetSandbox(t *testing.T) {
 			"expired":  makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute)),
 		},
 	}
-	engine := newTestEngine(st)
+	engine := newTestEngine(st, nil)
 
 	w := httptest.NewRecorder()
 	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/sess-1", nil))
@@ -147,33 +158,47 @@ func TestHandler_GetSandbox(t *testing.T) {
 	}
 }
 
-type fakeDeleter func(context.Context, string) (int, error)
+type fakeWorkloadManager struct {
+	status int
+	err    error
 
-func (f fakeDeleter) DeleteSandbox(ctx context.Context, sandboxID string) (int, error) {
-	return f(ctx, sandboxID)
+	deletedID string
+	updatedID string
+	update    types.UpdateSandboxTTLRequest
+}
+
+func (wm *fakeWorkloadManager) DeleteSandbox(_ context.Context, id string) (int, error) {
+	wm.deletedID = id
+	return wm.status, wm.err
+}
+
+func (wm *fakeWorkloadManager) UpdateSandboxTTL(_ context.Context, id string, req types.UpdateSandboxTTLRequest) (int, error) {
+	wm.updatedID, wm.update = id, req
+	return wm.status, wm.err
 }
 
 func TestHandler_DeleteSandbox(t *testing.T) {
 	cases := []struct {
 		name     string
-		deleter  SandboxDeleter
+		wmStatus int
+		wmErr    error
 		wantCode int
 		wantMsg  string
 	}{
-		{name: "200 maps to 204", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusOK, nil }), wantCode: http.StatusNoContent},
-		{name: "204 maps to 204", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusNoContent, nil }), wantCode: http.StatusNoContent},
-		{name: "404 maps to sandbox not found", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusNotFound, nil }), wantCode: http.StatusNotFound, wantMsg: "sandbox not found"},
-		{name: "403 preserved", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusForbidden, nil }), wantCode: http.StatusForbidden, wantMsg: http.StatusText(http.StatusForbidden)},
-		{name: "500 preserved", deleter: fakeDeleter(func(context.Context, string) (int, error) { return http.StatusInternalServerError, nil }), wantCode: http.StatusInternalServerError, wantMsg: http.StatusText(http.StatusInternalServerError)},
-		{name: "transport error maps to 502", deleter: fakeDeleter(func(context.Context, string) (int, error) { return 0, errors.New("boom") }), wantCode: http.StatusBadGateway, wantMsg: "workload manager unavailable"},
+		{name: "deleted", wmStatus: http.StatusOK, wantCode: http.StatusNoContent},
+		{name: "no content", wmStatus: http.StatusNoContent, wantCode: http.StatusNoContent},
+		{name: "missing", wmStatus: http.StatusNotFound, wantCode: http.StatusNotFound, wantMsg: "sandbox not found"},
+		{name: "forbidden", wmStatus: http.StatusForbidden, wantCode: http.StatusForbidden, wantMsg: "Forbidden"},
+		{name: "internal error", wmStatus: http.StatusInternalServerError, wantCode: http.StatusInternalServerError, wantMsg: "Internal Server Error"},
+		{name: "transport error", wmErr: errors.New("connection refused"), wantCode: http.StatusBadGateway, wantMsg: "workload manager unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			engine := gin.New()
-			NewHandler(&fakeStore{}, tc.deleter).RegisterRoutes(engine)
-
+			wm := &fakeWorkloadManager{status: tc.wmStatus, err: tc.wmErr}
+			engine := newTestEngine(nil, wm)
 			w := httptest.NewRecorder()
 			engine.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil))
+			require.Equal(t, "sess-1", wm.deletedID)
 			require.Equal(t, tc.wantCode, w.Code)
 			if tc.wantCode == http.StatusNoContent {
 				assert.Empty(t, w.Body.String())
@@ -183,6 +208,102 @@ func TestHandler_DeleteSandbox(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
 			assert.Equal(t, tc.wantCode, errResp.Code)
 			assert.Equal(t, tc.wantMsg, errResp.Message)
+		})
+	}
+}
+
+func TestHandler_Connect(t *testing.T) {
+	now := time.Now().UTC()
+	sb := makeE2BSandbox("sess-1", now, now.Add(time.Hour))
+	st := &fakeStore{byID: map[string]*types.SandboxInfo{sb.SessionID: sb}}
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantTTL int64
+	}{
+		{name: "explicit timeout", body: `{"timeout":900}`, wantTTL: 900},
+		{name: "omitted timeout", body: "{}", wantTTL: 300},
+		{name: "empty body", wantTTL: 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wm := &fakeWorkloadManager{status: http.StatusOK}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v2/sandboxes/sess-1/connect", strings.NewReader(tc.body))
+			newTestEngine(st, wm).ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, sb.SessionID, wm.updatedID)
+			assert.Equal(t, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: tc.wantTTL}, wm.update)
+			var detail SandboxDetail
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+			assert.Equal(t, sb.SessionID, detail.SandboxID)
+			assert.Equal(t, sb.ExpiresAt, detail.EndAt)
+			assert.Equal(t, sb.EnvdAccessToken, detail.EnvdAccessToken)
+		})
+	}
+}
+
+func TestHandler_ConnectWithoutEnvd(t *testing.T) {
+	sb := makeE2BSandbox("native", time.Now(), time.Now().Add(time.Minute))
+	sb.EnvdVersion = ""
+	sb.EnvdAccessToken = ""
+	st := &fakeStore{byID: map[string]*types.SandboxInfo{sb.SessionID: sb}}
+	wm := &fakeWorkloadManager{status: http.StatusOK}
+	w := httptest.NewRecorder()
+	newTestEngine(st, wm).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v2/sandboxes/native/connect", nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+	assert.Empty(t, wm.updatedID)
+	assert.True(t, st.idleDeadline.IsZero())
+}
+
+func TestHandler_ConnectRefreshesIdleDeadline(t *testing.T) {
+	now := time.Now().UTC()
+	sb := makeE2BSandbox("sess-1", now.Add(-590*time.Second), now.Add(time.Hour))
+	sb.IdleTimeout.Duration = 10 * time.Minute
+	sb.MaxExpiresAt = now.Add(2 * time.Hour)
+	st := &fakeStore{
+		byID:         map[string]*types.SandboxInfo{sb.SessionID: sb},
+		idleDeadline: sb.IdleExpiryTime(sb.CreatedAt),
+	}
+	wm := &fakeWorkloadManager{status: http.StatusOK}
+	w := httptest.NewRecorder()
+	newTestEngine(st, wm).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v2/sandboxes/sess-1/connect", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.WithinDuration(t, now.Add(10*time.Minute), st.idleDeadline, time.Second)
+	assert.Equal(t, now.Add(time.Hour), sb.ExpiresAt)
+	assert.Equal(t, now.Add(2*time.Hour), sb.MaxExpiresAt)
+}
+
+func TestHandler_ConnectSandboxDeletedDuringUpdate(t *testing.T) {
+	wm := &fakeWorkloadManager{status: http.StatusNotFound}
+	w := httptest.NewRecorder()
+	sb := makeE2BSandbox("missing", time.Now(), time.Now().Add(time.Hour))
+	st := &fakeStore{byID: map[string]*types.SandboxInfo{sb.SessionID: sb}}
+	newTestEngine(st, wm).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v2/sandboxes/missing/connect", nil))
+	assert.True(t, st.idleDeadline.IsZero())
+	require.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{"code":404,"message":"sandbox not found"}`, w.Body.String())
+}
+
+func TestHandler_InvalidTimeout(t *testing.T) {
+	const (
+		timeout = "/sandboxes/sess-1/timeout"
+		connect = "/v2/sandboxes/sess-1/connect"
+	)
+	for _, tc := range []struct{ name, path, body string }{
+		{"missing", timeout, "{}"},
+		{"zero", connect, `{"timeout":0}`},
+		{"negative", timeout, `{"timeout":-1}`},
+		{"overflow", timeout, `{"timeout":9223372037}`},
+		{"malformed", connect, "{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wm := &fakeWorkloadManager{status: http.StatusOK}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			newTestEngine(nil, wm).ServeHTTP(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Empty(t, wm.updatedID)
 		})
 	}
 }

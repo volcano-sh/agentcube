@@ -78,6 +78,7 @@ func buildSandboxPlaceHolder(sandboxCR *sandboxv1beta1.Sandbox, entry *sandboxEn
 		ExpiresAt:        expiresAt,
 		MaxExpiresAt:     entry.MaxExpiresAt,
 		Metadata:         metadata,
+		TemplateID:       entry.TemplateID,
 		Status:           "creating",
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}
@@ -123,6 +124,7 @@ func buildSandboxInfo(sandbox *sandboxv1beta1.Sandbox, podIP string, entry *sand
 		ExpiresAt:        expiresAt,
 		MaxExpiresAt:     entry.MaxExpiresAt,
 		Metadata:         metadata,
+		TemplateID:       entry.TemplateID,
 		Status:           getSandboxStatus(sandbox),
 		IdleTimeout:      metav1.Duration{Duration: idleTimeout},
 	}

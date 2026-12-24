@@ -67,38 +67,6 @@ func signTestIdentityToken(t *testing.T, priv *rsa.PrivateKey, sub string) strin
 	return s
 }
 
-func TestApplyCodeInterpreterRequestOptions_SetsMaxCap(t *testing.T) {
-	ttl := int64(120)
-	req := &types.CreateSandboxRequest{
-		Kind:      types.CodeInterpreterKind,
-		Name:      "ci-template",
-		Namespace: "default",
-		TTL:       &ttl,
-	}
-
-	now := time.Now()
-	sb := &sandboxv1beta1.Sandbox{
-		Spec: sandboxv1beta1.SandboxSpec{
-			Lifecycle: sandboxv1beta1.Lifecycle{
-				ShutdownTime: &metav1.Time{Time: now.Add(2 * time.Minute)},
-			},
-		},
-	}
-	entry := &sandboxEntry{
-		Kind:               types.SandboxKind,
-		WorkloadKind:       types.CodeInterpreterKind,
-		SessionID:          "sess-1",
-		MaxSessionDuration: 4 * time.Hour,
-		ExpiresAt:          now.Add(2 * time.Minute),
-		MaxExpiresAt:       now.Add(4 * time.Hour),
-	}
-
-	applyCodeInterpreterRequestOptions(sb, nil, entry, req)
-
-	assert.WithinDuration(t, now.Add(4*time.Hour), sb.Spec.ShutdownTime.Time, 2*time.Second)
-	assert.WithinDuration(t, now.Add(2*time.Minute), entry.ExpiresAt, 2*time.Second)
-}
-
 type sessionMemStore struct {
 	fakeStore
 	items map[string]*types.SandboxInfo

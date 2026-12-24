@@ -46,6 +46,7 @@ type Server struct {
 	storeClient       store.Store
 	wg                sync.WaitGroup
 	certWatcher       *mtls.CertWatcher // mTLS cert watcher for graceful cleanup
+	envdInit          func(ctx context.Context, podIP string, envVars map[string]string, accessToken string) (string, error)
 }
 
 type Config struct {
@@ -104,6 +105,7 @@ func NewServer(config *Config, sandboxController *SandboxReconciler) (*Server, e
 		tokenCache:        tokenCache,
 		informers:         NewInformers(k8sClient),
 		storeClient:       store.Storage(),
+		envdInit:          newEnvdClient().init,
 	}
 
 	// Setup routes
@@ -135,6 +137,7 @@ func (s *Server) setupRoutes() {
 
 	v1Group.PATCH("/sandboxes/:sessionId/ttl", s.handleUpdateSandboxTTL)
 	v1Group.DELETE("/sandboxes/:sessionId", s.handleDeleteSandbox)
+	v1Group.POST("/e2b/sandboxes", s.handleE2BSandboxCreate)
 }
 
 // Start starts the API server

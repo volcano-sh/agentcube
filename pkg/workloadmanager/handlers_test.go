@@ -55,6 +55,7 @@ type fakeStore struct {
 	storeErr            error
 	updateErr           error
 	updateActivityErr   error
+	updateActivityDelay time.Duration
 	storeCalls          int
 	updateCalls         int
 	updateActivityCalls int
@@ -94,6 +95,7 @@ func (f *fakeStore) ListInactiveSandboxes(_ context.Context, _ time.Time, _ int6
 }
 func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, _ string, _ time.Time) error {
 	f.updateActivityCalls++
+	time.Sleep(f.updateActivityDelay)
 	return f.updateActivityErr
 }
 func (f *fakeStore) Close() error { return nil }
@@ -139,6 +141,33 @@ func (f *recordingStore) UpdateSandbox(ctx context.Context, sandbox *types.Sandb
 	copied.EntryPoints = append([]types.SandboxEntryPoint(nil), sandbox.EntryPoints...)
 	f.lastUpdated = &copied
 	return nil
+}
+
+func TestRollbackSandboxCreationRetainsSessionOnDeleteFailure(t *testing.T) {
+	sb := readySandbox()
+	for _, tc := range []struct {
+		resource string
+		claim    *extensionsv1beta1.SandboxClaim
+	}{
+		{SandboxGVR.Resource, nil},
+		{SandboxClaimGVR.Resource, &extensionsv1beta1.SandboxClaim{ObjectMeta: metav1.ObjectMeta{Namespace: sb.Namespace, Name: sb.Name}}},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			st := &fakeStore{}
+			srv := &Server{storeClient: st}
+			dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			dc.PrependReactor("delete", tc.resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewServiceUnavailable("temporary failure")
+			})
+			srv.rollbackSandboxCreation(dc, sb, tc.claim, "sess-1")
+			require.Zero(t, st.deleteSessionCalls)
+
+			// A missing resource is already cleaned up.
+			dc = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			srv.rollbackSandboxCreation(dc, sb, tc.claim, "sess-1")
+			require.Equal(t, 1, st.deleteSessionCalls)
+		})
+	}
 }
 
 func TestServerCreateSandbox(t *testing.T) {

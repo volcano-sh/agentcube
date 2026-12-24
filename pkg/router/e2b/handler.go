@@ -95,6 +95,7 @@ func (h *Handler) RegisterRoutes(engine *gin.Engine) {
 	api.DELETE("/sandboxes/:sandboxID", h.handleDeleteSandbox)
 	api.POST("/sandboxes/:sandboxID/timeout", h.handleSetTimeout)
 	api.POST("/v2/sandboxes/:sandboxID/connect", h.handleConnect)
+	registerUnsupportedRoutes(api)
 }
 
 func (h *Handler) handleSetTimeout(c *gin.Context) {

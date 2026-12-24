@@ -454,6 +454,8 @@ func TestServer_E2BDisabledWhenOIDCEnabled(t *testing.T) {
 		httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil),
 		httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout", nil),
 		httptest.NewRequest(http.MethodPost, "/v2/sandboxes/sess-1/connect", nil),
+		httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/pause", nil),
+		httptest.NewRequest(http.MethodGet, "/templates", nil),
 	} {
 		w := httptest.NewRecorder()
 		s.engine.ServeHTTP(w, req)

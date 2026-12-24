@@ -440,6 +440,34 @@ func TestRedisStore_ListActiveSandboxes(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestRedisStore_ListAllActiveSandboxes(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newTestRedisClient(t)
+	now := time.Now().UTC()
+	owned := newTestSandbox("sb-1", "owned", now.Add(time.Minute))
+	owned.OwnerID = "owner-a"
+	owned.SandboxNamespace = "ns-1"
+	owned.CreatedAt = now.Add(-time.Minute)
+	unowned := newTestSandbox("sb-2", "unowned", now.Add(2*time.Minute))
+	unowned.SandboxNamespace = "ns-2"
+	expired := newTestSandbox("sb-3", "expired", now.Add(-time.Minute))
+	for _, sb := range []*types.SandboxInfo{owned, unowned, expired} {
+		sb.Status = types.SandboxStatusReady
+		assert.NoError(t, c.StoreSandbox(ctx, sb))
+	}
+	creating := newTestSandbox("sb-4", "creating", now.Add(time.Minute))
+	creating.Status = "creating"
+	assert.NoError(t, c.StoreSandbox(ctx, creating))
+
+	all, err := c.ListAllActiveSandboxes(ctx, "")
+	assert.NoError(t, err)
+	assert.Equal(t, []*types.SandboxInfo{unowned, owned}, all)
+
+	scoped, err := c.ListAllActiveSandboxes(ctx, "ns-2")
+	assert.NoError(t, err)
+	assert.Equal(t, []*types.SandboxInfo{unowned}, scoped)
+}
+
 func TestListExpiredSandboxes_OrdersByExpiry(t *testing.T) {
 	ctx := context.Background()
 	c, _ := newTestRedisClient(t)

@@ -40,6 +40,9 @@ type Store interface {
 	DeleteSandboxBySessionID(ctx context.Context, sessionID string) error
 	// ListActiveSandboxes returns non-expired sandboxes for ownerID, optionally filtered by namespace.
 	ListActiveSandboxes(ctx context.Context, ownerID string, namespace string) ([]*types.SandboxInfo, error)
+	// ListAllActiveSandboxes returns ready, unexpired sandboxes across all owners,
+	// including sessions without an owner. An empty namespace matches all namespaces.
+	ListAllActiveSandboxes(ctx context.Context, namespace string) ([]*types.SandboxInfo, error)
 	// ListExpiredSandboxes returns up to limit sandboxes with ExpiresAt before the given time
 	ListExpiredSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error)
 	// ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at or before the given time.

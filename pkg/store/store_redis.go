@@ -307,6 +307,29 @@ func (rs *redisStore) ListActiveSandboxes(ctx context.Context, ownerID string, n
 	return filterAndSortActiveSandboxes(sandboxes, namespace, time.Now()), nil
 }
 
+func (rs *redisStore) ListAllActiveSandboxes(ctx context.Context, namespace string) ([]*types.SandboxInfo, error) {
+	now := time.Now()
+	// Scores have second precision. Include the current second and check the exact expiry below.
+	ids, err := rs.cli.ZRangeByScore(ctx, rs.expiryIndexKey, &redisv9.ZRangeBy{
+		Min: fmt.Sprintf("%d", now.Unix()),
+		Max: "+inf",
+	}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("ListAllActiveSandboxes: ZRangeByScore failed: %w", err)
+	}
+	sandboxes, err := rs.loadSandboxesBySessionIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	ready := sandboxes[:0]
+	for _, sb := range sandboxes {
+		if sb.Status == types.SandboxStatusReady {
+			ready = append(ready, sb)
+		}
+	}
+	return filterAndSortActiveSandboxes(ready, namespace, now), nil
+}
+
 // ListExpiredSandboxes returns up to limit sandboxes whose ExpiresAt is before.
 // It uses a sorted-set index and is linear in the number of results.
 func (rs *redisStore) ListExpiredSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error) {

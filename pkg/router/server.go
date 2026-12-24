@@ -41,7 +41,7 @@ type Server struct {
 	httpTransport  *http.Transport // Reusable HTTP transport for connection pooling
 	jwtManager     *JWTManager     // JWT manager for signing requests to sandboxes
 	oidcValidator  *OIDCValidator  // nil when external auth is disabled
-	e2bHandler     *e2b.Handler    // built-in E2B control-plane handler
+	e2bHandler     *e2b.Handler    // built-in E2B handler
 }
 
 // NewServer creates a new Router API server instance
@@ -183,9 +183,13 @@ func (s *Server) setupRoutes() {
 	v1.POST("/namespaces/:namespace/code-interpreters/:name/invocations/*path", s.handleCodeInterpreterInvoke)
 
 	// Built-in E2B control-plane routes (disabled when OIDC auth is enabled until E2B API key auth lands)
-	if s.e2bHandler != nil && s.oidcValidator == nil {
+	if s.e2bEnabled() {
 		s.e2bHandler.RegisterRoutes(s.engine)
 	}
+}
+
+func (s *Server) e2bEnabled() bool {
+	return s.e2bHandler != nil && s.oidcValidator == nil
 }
 
 func (s *Server) newHTTPServer(addr string) *http.Server {
@@ -193,7 +197,11 @@ func (s *Server) newHTTPServer(addr string) *http.Server {
 	h2s := &http2.Server{} //nolint:staticcheck // h2c.NewHandler needs x/net/http2.Server to support HTTP/1.1 Upgrade.
 
 	// Wrap handler with h2c for HTTP/2 cleartext support
-	h2cHandler := h2c.NewHandler(s.engine, h2s) //nolint:staticcheck // Preserve HTTP/1.1 Upgrade support.
+	var handler http.Handler = s.engine
+	if s.e2bEnabled() {
+		handler = s.e2bHandler.WithDataPlane(handler, s.httpTransport)
+	}
+	h2cHandler := h2c.NewHandler(handler, h2s) //nolint:staticcheck // Preserve HTTP/1.1 Upgrade support.
 
 	return &http.Server{
 		Addr:              addr,

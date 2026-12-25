@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -134,16 +135,16 @@ func TestDataPlaneErrors(t *testing.T) {
 		name       string
 		change     func(*types.SandboxInfo)
 		refreshErr error
-		code       int
+		message    string
 	}{
-		{"missing", nil, nil, 404},
-		{"expired", func(sb *types.SandboxInfo) { sb.ExpiresAt = time.Now().Add(-time.Minute) }, nil, 404},
-		{"creating", func(sb *types.SandboxInfo) { sb.Status = "creating" }, nil, 404},
-		{"native", func(sb *types.SandboxInfo) { sb.EnvdAccessToken = "" }, nil, 404},
-		{"no endpoint", func(sb *types.SandboxInfo) { sb.EntryPoints = nil }, nil, 404},
-		{"invalid endpoint", func(sb *types.SandboxInfo) { sb.EntryPoints[0].Endpoint = "example.org:80" }, nil, 502},
-		{"deleted during refresh", func(*types.SandboxInfo) {}, store.ErrNotFound, 404},
-		{"backend unavailable", func(*types.SandboxInfo) {}, nil, 502},
+		{"missing", nil, nil, "The sandbox was not found"},
+		{"expired", func(sb *types.SandboxInfo) { sb.ExpiresAt = time.Now().Add(-time.Minute) }, nil, "The sandbox was not found"},
+		{"creating", func(sb *types.SandboxInfo) { sb.Status = "creating" }, nil, "The sandbox was not found"},
+		{"native", func(sb *types.SandboxInfo) { sb.EnvdAccessToken = "" }, nil, "The sandbox was not found"},
+		{"no endpoint", func(sb *types.SandboxInfo) { sb.EntryPoints = nil }, nil, "The sandbox was not found"},
+		{"invalid endpoint", func(sb *types.SandboxInfo) { sb.EntryPoints[0].Endpoint = "example.org:80" }, nil, "invalid sandbox endpoint"},
+		{"deleted during refresh", func(*types.SandboxInfo) {}, store.ErrNotFound, "The sandbox was not found"},
+		{"backend unavailable", func(*types.SandboxInfo) {}, nil, "bad gateway"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			st := newProxyStore()
@@ -161,8 +162,9 @@ func TestDataPlaneErrors(t *testing.T) {
 			req.Host = envdHost
 			w := httptest.NewRecorder()
 			NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), transport).ServeHTTP(w, req)
-			assert.Equal(t, tt.code, w.Code)
-			assert.NotContains(t, w.Body.String(), "private backend detail")
+			assert.Equal(t, http.StatusBadGateway, w.Code)
+			// The E2B SDKs match on the message, so check the whole body.
+			assert.JSONEq(t, fmt.Sprintf(`{"code":502,"message":%q}`, tt.message), w.Body.String())
 		})
 	}
 }

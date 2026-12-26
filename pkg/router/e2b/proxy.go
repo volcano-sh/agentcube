@@ -86,7 +86,7 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 	}
 	now := time.Now()
 	// Only sessions initialized by WorkloadManager for envd may expose arbitrary Pod ports.
-	if err != nil || sb == nil || !sb.IsActive(now) || sb.EnvdAccessToken == "" || len(sb.EntryPoints) == 0 {
+	if err != nil || !sb.IsE2B() || !sb.IsActive(now) || len(sb.EntryPoints) == 0 {
 		proxyError(w, http.StatusNotFound, "sandbox not found")
 		return
 	}

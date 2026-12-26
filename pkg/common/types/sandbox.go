@@ -64,6 +64,11 @@ func (s *SandboxInfo) IsActive(now time.Time) bool {
 	return s.Status == SandboxStatusReady && s.ExpiresAt.After(now)
 }
 
+// IsE2B reports whether the session was initialized as an E2B sandbox.
+func (s *SandboxInfo) IsE2B() bool {
+	return s != nil && s.EnvdAccessToken != ""
+}
+
 // IdleExpiryTime returns the deadline for activity at the given time.
 // A zero activity time uses the sandbox's creation time.
 func (s *SandboxInfo) IdleExpiryTime(at time.Time) time.Time {

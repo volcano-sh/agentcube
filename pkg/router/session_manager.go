@@ -83,6 +83,9 @@ func (m *manager) GetSandboxBySession(ctx context.Context, sessionID string, nam
 		}
 		return nil, fmt.Errorf("failed to get sandbox from store: %w", err)
 	}
+	if sandbox.IsE2B() {
+		return nil, api.NewSessionNotFoundError(sessionID)
+	}
 
 	return sandbox, nil
 }

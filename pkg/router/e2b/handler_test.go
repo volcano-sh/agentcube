@@ -120,11 +120,15 @@ func TestHandler_GetSandbox(t *testing.T) {
 	creating := makeE2BSandbox("creating", now, now.Add(5*time.Minute))
 	creating.Status = "creating"
 
+	native := makeE2BSandbox("native", now.Add(-1*time.Minute), now.Add(5*time.Minute))
+	native.EnvdAccessToken = ""
+
 	st := &fakeStore{
 		byID: map[string]*types.SandboxInfo{
 			"sess-1":   sb,
 			"creating": creating,
 			"expired":  makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute)),
+			"native":   native,
 		},
 	}
 	engine := newTestEngine(st, nil)
@@ -151,7 +155,7 @@ func TestHandler_GetSandbox(t *testing.T) {
 		assert.Nil(t, val, "expected %q to be null for running sandbox", key)
 	}
 
-	for _, id := range []string{"does-not-exist", "expired", "creating"} {
+	for _, id := range []string{"does-not-exist", "expired", "creating", "native"} {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sandboxes/"+id, nil))
 		assert.Equal(t, http.StatusNotFound, w.Code, id)
@@ -196,10 +200,14 @@ func TestHandler_DeleteSandbox(t *testing.T) {
 		{name: "internal error", wmStatus: http.StatusInternalServerError, wantCode: http.StatusInternalServerError, wantMsg: "Internal Server Error"},
 		{name: "transport error", wmErr: errors.New("connection refused"), wantCode: http.StatusBadGateway, wantMsg: "workload manager unavailable"},
 	}
+	now := time.Now().UTC()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeStore{byID: map[string]*types.SandboxInfo{
+				"sess-1": makeE2BSandbox("sess-1", now, now.Add(time.Hour)),
+			}}
 			wm := &fakeWorkloadManager{status: tc.wmStatus, err: tc.wmErr}
-			engine := newTestEngine(nil, wm)
+			engine := newTestEngine(st, wm)
 			w := httptest.NewRecorder()
 			engine.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/sess-1", nil))
 			require.Equal(t, "sess-1", wm.deletedID)
@@ -214,6 +222,40 @@ func TestHandler_DeleteSandbox(t *testing.T) {
 			assert.Equal(t, tc.wantMsg, errResp.Message)
 		})
 	}
+
+	t.Run("rejects native session without calling wm", func(t *testing.T) {
+		native := makeE2BSandbox("native", now, now.Add(time.Hour))
+		native.EnvdAccessToken = ""
+		st := &fakeStore{byID: map[string]*types.SandboxInfo{"native": native}}
+		wm := &fakeWorkloadManager{status: http.StatusOK}
+		w := httptest.NewRecorder()
+		newTestEngine(st, wm).ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/native", nil))
+		require.Equal(t, http.StatusNotFound, w.Code)
+		assert.Empty(t, wm.deletedID)
+	})
+
+	t.Run("deletes expired e2b session", func(t *testing.T) {
+		expired := makeE2BSandbox("expired", now.Add(-time.Hour), now.Add(-time.Minute))
+		st := &fakeStore{byID: map[string]*types.SandboxInfo{"expired": expired}}
+		wm := &fakeWorkloadManager{status: http.StatusOK}
+		w := httptest.NewRecorder()
+		newTestEngine(st, wm).ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/sandboxes/expired", nil))
+		require.Equal(t, http.StatusNoContent, w.Code)
+		assert.Equal(t, "expired", wm.deletedID)
+	})
+}
+
+func TestHandler_SetTimeoutRejectsNativeSession(t *testing.T) {
+	now := time.Now().UTC()
+	native := makeE2BSandbox("native", now, now.Add(time.Hour))
+	native.EnvdAccessToken = ""
+	st := &fakeStore{byID: map[string]*types.SandboxInfo{"native": native}}
+	wm := &fakeWorkloadManager{status: http.StatusOK}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sandboxes/native/timeout", strings.NewReader(`{"timeout":60}`))
+	newTestEngine(st, wm).ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotFound, w.Code)
+	assert.Empty(t, wm.updatedID)
 }
 
 func TestHandler_Connect(t *testing.T) {

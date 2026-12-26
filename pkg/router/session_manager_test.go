@@ -157,6 +157,26 @@ func TestGetSandboxBySession_Success(t *testing.T) {
 	}
 }
 
+func TestGetSandboxBySession_RejectsE2BSession(t *testing.T) {
+	r := &fakeStoreClient{
+		sandbox: &types.SandboxInfo{
+			SandboxID:       "sandbox-e2b",
+			SessionID:       "sess-e2b",
+			EnvdAccessToken: "envd-secret",
+			Status:          types.SandboxStatusReady,
+		},
+	}
+	m := &manager{storeClient: r}
+
+	got, err := m.GetSandboxBySession(context.Background(), "sess-e2b", "default", "ci", types.CodeInterpreterKind)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("expected NotFound error for E2B session on native path, got %v", err)
+	}
+	if got != nil {
+		t.Fatalf("expected nil sandbox, got %+v", got)
+	}
+}
+
 func TestGetSandboxBySession_NotFound(t *testing.T) {
 	r := &fakeStoreClient{
 		sandbox: nil,

@@ -75,7 +75,7 @@ Known unsupported operations such as template management, pause, resume, fork, a
 
 ### Data plane
 
-The Router recognizes the `<port>-<session UUID>` host label before native routing. It requires an active session with a stored envd access token and a Pod endpoint. It streams requests directly to `http://<podIP>:<port>`, bypassing native JWT injection and the native invocation concurrency limit.
+The Router recognizes the `<port>-<session UUID>` host label before native routing. It requires an active session with a stored envd access token and a Pod endpoint. It streams requests directly to `http://<podIP>:<port>`, bypassing native JWT injection and the native invocation concurrency limit. Without such a session, it returns 502 with the message `The sandbox was not found`, like E2B's own proxy. The SDKs use this response to report that a sandbox is not running.
 
 | Port | Service | Behavior |
 | --- | --- | --- |

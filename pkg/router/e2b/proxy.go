@@ -87,7 +87,7 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 	now := time.Now()
 	// Only sessions initialized by WorkloadManager for envd may expose arbitrary Pod ports.
 	if err != nil || sb == nil || !sb.IsActive(now) || sb.EnvdAccessToken == "" || len(sb.EntryPoints) == 0 {
-		proxyError(w, http.StatusNotFound, "sandbox not found")
+		sandboxGoneError(w)
 		return
 	}
 	endpoint, err := netip.ParseAddrPort(sb.EntryPoints[0].Endpoint)
@@ -97,7 +97,7 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 	}
 	if err := h.storeClient.UpdateSessionLastActivity(ctx, id, now); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			proxyError(w, http.StatusNotFound, "sandbox not found")
+			sandboxGoneError(w)
 			return
 		}
 		klog.V(2).Infof("E2B activity refresh for %s failed: %v", id, err)
@@ -122,6 +122,12 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 	if err := h.storeClient.UpdateSessionLastActivity(ctx, id, time.Now()); err != nil {
 		klog.V(2).Infof("E2B activity refresh after proxying %s failed: %v", id, err)
 	}
+}
+
+// sandboxGoneError matches the response of E2B's own proxy. The SDKs need the 502 and the
+// message to report a sandbox as not running. They read a 404 as a missing file or route.
+func sandboxGoneError(w http.ResponseWriter) {
+	proxyError(w, http.StatusBadGateway, "The sandbox was not found")
 }
 
 func proxyError(w http.ResponseWriter, code int, message string) {

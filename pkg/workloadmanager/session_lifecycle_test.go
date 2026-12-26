@@ -185,6 +185,18 @@ func TestSessionLifecycleHandlers_OwnershipWorkloadKindAndTTL(t *testing.T) {
 				CreatedAt:        now,
 				ExpiresAt:        now.Add(5 * time.Minute),
 			},
+			"sess-e2b": {
+				Kind:             types.SandboxKind,
+				WorkloadKind:     types.CodeInterpreterKind,
+				SessionID:        "sess-e2b",
+				Name:             "sb-e2b",
+				SandboxNamespace: "ns-a",
+				OwnerID:          "owner-a",
+				EnvdAccessToken:  "envd-secret",
+				Status:           "ready",
+				CreatedAt:        now,
+				ExpiresAt:        now.Add(5 * time.Minute),
+			},
 		},
 	}
 
@@ -228,6 +240,20 @@ func TestSessionLifecycleHandlers_OwnershipWorkloadKindAndTTL(t *testing.T) {
 
 	w = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodDelete, "/v1/code-interpreter/sessions/sess-agent", nil)
+	req.Header.Set(identityJWTHeader, tokA)
+	srv.router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// E2B session on native CodeInterpreter PATCH/DELETE routes returns 404.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPatch, "/v1/code-interpreter/sessions/sess-e2b/ttl", bytes.NewBufferString(`{"ttl":600,"mode":"set"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(identityJWTHeader, tokA)
+	srv.router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodDelete, "/v1/code-interpreter/sessions/sess-e2b", nil)
 	req.Header.Set(identityJWTHeader, tokA)
 	srv.router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)

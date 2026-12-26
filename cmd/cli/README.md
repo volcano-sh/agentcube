@@ -81,8 +81,8 @@ pip install -e .
 
 ## Documentation
 
-- [Design](AgentCube-CLI-Design.md)
-- [Examples](examples/)
+- [Design](https://github.com/volcano-sh/agentcube/blob/main/docs/design/AgentRun-CLI-Design.md)
+- [Examples](https://github.com/volcano-sh/agentcube/tree/main/cmd/cli/examples)
 
 ## Configuration
 
@@ -226,7 +226,7 @@ Fully supported with automatic dependency management and Dockerfile generation.
 - Supported versions: Python 3.8+
 - Package manager: pip
 - Dependencies file: requirements.txt
-- Example: [examples/hello-agent](examples/hello-agent)
+- Example: [examples/hello-agent](https://github.com/volcano-sh/agentcube/tree/main/cmd/cli/examples/hello-agent)
 
 ### Java
 
@@ -272,7 +272,7 @@ kubectl agentcube status --help
 
 ## License
 
-This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the Apache License 2.0 - see the [LICENSE](https://github.com/volcano-sh/agentcube/blob/main/LICENSE) file for details.
 
 ## Links
 

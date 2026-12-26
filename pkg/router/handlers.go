@@ -36,6 +36,9 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 )
 
+// activityUpdateTimeout bounds the activity update made after a request.
+const activityUpdateTimeout = 5 * time.Second
+
 // handleHealthLive handles liveness probe
 func (s *Server) handleHealthLive(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
@@ -84,11 +87,17 @@ func (s *Server) handleInvoke(c *gin.Context, namespace, name, path, kind string
 
 	// Forward request to sandbox with session ID
 	klog.V(2).Infof("Forwarding to sandbox: sessionID=%s namespace=%s name=%s path=%s", sandbox.SessionID, namespace, name, path)
+	// Update the activity again once the request is over. This is deferred because ReverseProxy
+	// panics with http.ErrAbortHandler when the client closes a stream, and the request context
+	// is already canceled by then.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), activityUpdateTimeout)
+		defer cancel()
+		if err := s.storeClient.UpdateSessionLastActivity(ctx, sandbox.SessionID, time.Now()); err != nil {
+			klog.Warningf("Failed to update sandbox with session-id %s last activity for request: %v", sandbox.SessionID, err)
+		}
+	}()
 	s.forwardToSandbox(c, sandbox, path)
-
-	if err := s.storeClient.UpdateSessionLastActivity(c.Request.Context(), sandbox.SessionID, time.Now()); err != nil {
-		klog.Warningf("Failed to update sandbox with session-id %s last activity for request: %v", sandbox.SessionID, err)
-	}
 }
 
 // checkSandboxOwnership verifies the caller owns the sandbox or not.

@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -824,6 +825,103 @@ func TestProxyRewrite_Request(t *testing.T) {
 				if value := got.Header.Get(header); value != want {
 					t.Errorf("%s = %q, want %q", header, value, want)
 				}
+			}
+		})
+	}
+}
+
+// activityStore records the context error seen by each activity update.
+type activityStore struct {
+	fakeStoreClient
+	updates chan error
+}
+
+func (s *activityStore) UpdateSessionLastActivity(ctx context.Context, _ string, _ time.Time) error {
+	s.updates <- ctx.Err()
+	return nil
+}
+
+func TestHandleInvoke_ActivityUpdatedAfterClientDisconnect(t *testing.T) {
+	setupEnv()
+	defer teardownEnv()
+
+	tests := []struct {
+		name   string
+		stream bool
+	}{
+		{name: "client closes a streamed response", stream: true},
+		{name: "client gives up before the response starts"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			started := make(chan struct{})
+			sandboxServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.stream {
+					_, _ = w.Write([]byte("out\n"))
+					_ = http.NewResponseController(w).Flush()
+				}
+				close(started)
+				<-r.Context().Done()
+			}))
+			defer sandboxServer.Close()
+
+			server, err := NewServer(&Config{Port: "8080"})
+			if err != nil {
+				t.Fatalf("Failed to create server: %v", err)
+			}
+			st := &activityStore{updates: make(chan error, 4)}
+			server.storeClient = st
+			server.sessionManager = &mockSessionManager{
+				sandbox: &types.SandboxInfo{
+					SandboxID:   "test-sandbox",
+					SessionID:   "test-session",
+					Name:        "test-sandbox",
+					EntryPoints: []types.SandboxEntryPoint{{Endpoint: sandboxServer.URL, Path: "/execute"}},
+				},
+			}
+			routerServer := httptest.NewServer(server.engine)
+			defer routerServer.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, routerServer.URL+"/v1/namespaces/default/code-interpreters/test-ci/invocations/execute", nil)
+			if err != nil {
+				t.Fatalf("Failed to create request: %v", err)
+			}
+			received := make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return
+				}
+				defer resp.Body.Close()
+				if _, err := resp.Body.Read(make([]byte, 4)); err == nil {
+					close(received)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+			}()
+
+			if err := <-st.updates; err != nil {
+				t.Fatalf("activity update before forwarding saw context error: %v", err)
+			}
+			<-started
+			if tt.stream {
+				// Cancel only after the response has reached the client.
+				<-received
+			}
+			cancel()
+			<-done
+
+			select {
+			case err := <-st.updates:
+				if err != nil {
+					t.Errorf("activity update after the request saw context error: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("activity was not updated after the client ended the request")
 			}
 		})
 	}

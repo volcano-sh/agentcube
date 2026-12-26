@@ -398,7 +398,7 @@ func TestExecuteHandler_TimeoutHandling(t *testing.T) {
 	err := json.Unmarshal(w.Body.Bytes(), &resp)
 	require.NoError(t, err)
 	assert.Equal(t, TimeoutExitCode, resp.ExitCode)
-	assert.Contains(t, resp.Stderr, "Command timed out")
+	assert.Contains(t, resp.Stderr, "Command timed out after 0.1 seconds")
 }
 
 func TestExecuteHandler_EnvironmentVariables(t *testing.T) {

@@ -43,6 +43,8 @@ import (
 
 const codeInterpreterNetworkPolicyManagement = extensionsv1beta1.NetworkPolicyManagementUnmanaged
 
+const codeInterpreterWarmPoolUpdateStrategy = extensionsv1beta1.RecreateSandboxWarmPoolUpdateStrategyType
+
 // CodeInterpreterReconciler reconciles a CodeInterpreter object
 type CodeInterpreterReconciler struct {
 	client.Client
@@ -220,6 +222,9 @@ func (r *CodeInterpreterReconciler) ensureSandboxWarmPool(ctx context.Context, c
 				TemplateRef: extensionsv1beta1.SandboxTemplateRef{
 					Name: templateName,
 				},
+				UpdateStrategy: &extensionsv1beta1.SandboxWarmPoolUpdateStrategy{
+					Type: codeInterpreterWarmPoolUpdateStrategy,
+				},
 			},
 		}
 
@@ -246,6 +251,12 @@ func (r *CodeInterpreterReconciler) ensureSandboxWarmPool(ctx context.Context, c
 	}
 	if warmPool.Spec.TemplateRef.Name != templateName {
 		warmPool.Spec.TemplateRef.Name = templateName
+		needsUpdate = true
+	}
+	if warmPool.Spec.UpdateStrategy == nil || warmPool.Spec.UpdateStrategy.Type != codeInterpreterWarmPoolUpdateStrategy {
+		warmPool.Spec.UpdateStrategy = &extensionsv1beta1.SandboxWarmPoolUpdateStrategy{
+			Type: codeInterpreterWarmPoolUpdateStrategy,
+		}
 		needsUpdate = true
 	}
 

@@ -1,0 +1,30 @@
+# Multi-stage build for the node-local sandbox TCP proxy
+FROM --platform=$BUILDPLATFORM golang:1.26.8-alpine AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH
+
+WORKDIR /workspace
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY cmd/ cmd/
+COPY pkg/ pkg/
+
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -ldflags="-s -w" -o sandbox-proxy ./cmd/sandbox-proxy
+
+FROM alpine:3.24
+
+RUN apk --no-cache add ca-certificates && adduser -D -u 10002 sandbox-proxy
+
+WORKDIR /app
+COPY --from=builder /workspace/sandbox-proxy .
+
+USER 10002:10002
+EXPOSE 443/tcp
+
+ENTRYPOINT ["/app/sandbox-proxy"]

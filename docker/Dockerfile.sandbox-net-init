@@ -1,0 +1,7 @@
+FROM alpine:3.24
+
+RUN apk add --no-cache iproute2 iproute2-tc iptables
+
+COPY scripts/sandbox-net-init.sh /usr/local/bin/sandbox-net-init.sh
+
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/sandbox-net-init.sh"]

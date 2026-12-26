@@ -80,11 +80,16 @@ build: generate ## Build workloadmanager binary
 	@echo "Building workloadmanager..."
 	go build -o bin/workloadmanager ./cmd/workload-manager
 
+.PHONY: build-sandbox-proxy
+build-sandbox-proxy: ## Build the node-local sandbox TCP proxy
+	@echo "Building sandbox proxy..."
+	go build -o bin/sandbox-proxy ./cmd/sandbox-proxy
+
 build-router: generate ## Build agentcube-router binary
 	@echo "Building agentcube-router..."
 	go build -o bin/agentcube-router ./cmd/router
 
-build-all: build build-router ## Build all binaries
+build-all: build build-router build-sandbox-proxy ## Build all binaries
 
 # Run server (development mode)
 run:
@@ -181,6 +186,8 @@ install: build
 WORKLOAD_MANAGER_IMAGE ?= workloadmanager:latest
 ROUTER_IMAGE ?= agentcube-router:latest
 PICOD_IMAGE ?= picod:latest
+SANDBOX_PROXY_IMAGE ?= ghcr.io/volcano-sh/agentcube-sandbox-proxy:latest
+SANDBOX_NET_INIT_IMAGE ?= ghcr.io/volcano-sh/agentcube-sandbox-net-init:latest
 IMAGE_REGISTRY ?= ""
 
 # Docker and Kubernetes targets
@@ -252,6 +259,22 @@ docker-push-router: docker-build-router
 kind-load-router:
 	@echo "Loading router image to kind..."
 	kind load docker-image $(ROUTER_IMAGE)
+
+# Sandbox network init Docker target
+.PHONY: docker-build-sandbox-net-init
+docker-build-sandbox-net-init:
+	@echo "Building sandbox network init image..."
+	docker build -f docker/Dockerfile.sandbox-net-init -t $(SANDBOX_NET_INIT_IMAGE) .
+
+.PHONY: containerd-images-arm64
+containerd-images-arm64:
+	mkdir -p bin
+	docker buildx build --platform linux/arm64 --provenance=false \
+		-f docker/Dockerfile.sandbox-proxy -t $(SANDBOX_PROXY_IMAGE) \
+		--output type=docker,dest=bin/agentcube-sandbox-proxy-linux-arm64.tar .
+	docker buildx build --platform linux/arm64 --provenance=false \
+		-f docker/Dockerfile.sandbox-net-init -t $(SANDBOX_NET_INIT_IMAGE) \
+		--output type=docker,dest=bin/agentcube-sandbox-net-init-linux-arm64.tar .
 
 # Picod Docker targets
 docker-build-picod:

@@ -98,6 +98,9 @@ func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, _ string, _ tim
 	time.Sleep(f.updateActivityDelay)
 	return f.updateActivityErr
 }
+func (f *fakeStore) IsSessionExpired(_ context.Context, _ string, _ time.Time) (bool, error) {
+	return false, nil
+}
 func (f *fakeStore) Close() error { return nil }
 
 func readySandbox() *sandboxv1beta1.Sandbox {

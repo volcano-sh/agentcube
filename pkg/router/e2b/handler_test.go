@@ -81,6 +81,9 @@ func (f *fakeStore) UpdateSessionLastActivity(_ context.Context, id string, at t
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeStore) IsSessionExpired(_ context.Context, _ string, _ time.Time) (bool, error) {
+	return false, nil
+}
 func (f *fakeStore) Close() error { return nil }
 
 func newTestEngine(st store.Store, wm WorkloadManager) *gin.Engine {

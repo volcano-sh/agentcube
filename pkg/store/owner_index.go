@@ -24,8 +24,12 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 )
 
-// updateSandboxExpiryLua atomically verifies that an active session has not
-// expired yet, then updates both its JSON expiresAt and expiry index.
+// updateSandboxExpiryLua atomically verifies that a ready session has not
+// passed its hard or idle deadline yet, then updates both its JSON expiresAt
+// and expiry index. It returns false when the session is missing, not ready,
+// or expired, so an expired session cannot be revived before GC removes it.
+// KEYS: session key, expiry index, idle expiry index.
+// ARGV: session ID, now, new expiry score, new expiresAt (RFC3339), extend-only flag.
 // In cluster mode its keys must share a hash slot, so it assumes the currently
 // supported non-cluster Redis and Valkey deployments.
 const updateSandboxExpiryLua = `
@@ -33,16 +37,23 @@ local raw = redis.call("GET", KEYS[1])
 if not raw then
 	return false
 end
+local obj = cjson.decode(raw)
+if obj["status"] ~= "ready" then
+	return false
+end
 local curScore = redis.call("ZSCORE", KEYS[2], ARGV[1])
 local nowScore = tonumber(ARGV[2])
 if not curScore or tonumber(curScore) <= nowScore then
+	return false
+end
+local idleScore = redis.call("ZSCORE", KEYS[3], ARGV[1])
+if idleScore and tonumber(idleScore) <= nowScore then
 	return false
 end
 local newScore = tonumber(ARGV[3])
 if ARGV[5] == "1" and tonumber(curScore) >= newScore then
 	return raw
 end
-local obj = cjson.decode(raw)
 obj["expiresAt"] = ARGV[4]
 local updated = cjson.encode(obj)
 redis.call("SET", KEYS[1], updated)

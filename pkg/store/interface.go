@@ -32,9 +32,10 @@ type Store interface {
 	StoreSandbox(ctx context.Context, sandboxStore *types.SandboxInfo) error
 	// UpdateSandbox update sandbox of storage
 	UpdateSandbox(ctx context.Context, sandboxStore *types.SandboxInfo) error
-	// UpdateSandboxExpiry atomically verifies that the session has not expired
-	// and updates ExpiresAt and its expiry index. When extendOnly is true,
-	// ExpiresAt only moves forward.
+	// UpdateSandboxExpiry atomically verifies that the session is ready and has not
+	// passed its hard or idle deadline, then updates ExpiresAt and its expiry index.
+	// When extendOnly is true, ExpiresAt only moves forward. It returns ErrNotFound
+	// when the session is missing, not ready, or expired.
 	UpdateSandboxExpiry(ctx context.Context, sessionID string, expiresAt time.Time, extendOnly bool) (*types.SandboxInfo, error)
 	// DeleteSandboxBySessionID delete sandbox by session ID
 	DeleteSandboxBySessionID(ctx context.Context, sessionID string) error
@@ -48,7 +49,10 @@ type Store interface {
 	// ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at or before the given time.
 	ListInactiveSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error)
 	// UpdateSessionLastActivity advances the idle deadline without modifying the session record.
+	// It returns ErrNotFound when the session is missing, not ready, or already expired.
 	UpdateSessionLastActivity(ctx context.Context, sessionID string, at time.Time) error
+	// IsSessionExpired reports whether the session has passed its hard or idle deadline at now.
+	IsSessionExpired(ctx context.Context, sessionID string, now time.Time) (bool, error)
 	// Close releases all resources held by the store (e.g. connection pools)
 	Close() error
 }

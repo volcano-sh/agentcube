@@ -118,7 +118,7 @@ func TestIdleExpiry(t *testing.T) {
 		}
 	})
 
-	t.Run("inclusive cutoff refresh and cleanup", func(t *testing.T) {
+	t.Run("inclusive cutoff, no revival and cleanup", func(t *testing.T) {
 		client, mr := setup(t)
 		t.Cleanup(func() { _ = client.Close() })
 		ctx := context.Background()
@@ -132,10 +132,14 @@ func TestIdleExpiry(t *testing.T) {
 		results, err := client.ListInactiveSandboxes(ctx, now, 1)
 		require.NoError(t, err)
 		require.Len(t, results, 1)
-		require.NoError(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, now))
+		// Once the idle deadline is reached, activity must not revive the session.
+		require.ErrorIs(t, client.UpdateSessionLastActivity(ctx, sandbox.SessionID, now), ErrNotFound)
+		score, err := mr.ZScore("session:idle_expiry", sandbox.SessionID)
+		require.NoError(t, err)
+		require.Equal(t, now.Unix(), int64(score))
 		results, err = client.ListInactiveSandboxes(ctx, now, 1)
 		require.NoError(t, err)
-		require.Empty(t, results)
+		require.Len(t, results, 1)
 		updated, err := mr.Get("session:" + sandbox.SessionID)
 		require.NoError(t, err)
 		require.Equal(t, original, updated)
@@ -243,5 +247,160 @@ func TestIdleExpiry(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, results, 1)
 		require.Equal(t, sandbox.SessionID, results[0].SessionID)
+	})
+}
+
+// Expired sessions must stay expired: activity and TTL updates cannot move
+// their deadlines once the session is past its hard or idle deadline.
+func TestExpiredSessionsCannotBeRevived(t *testing.T) {
+	setup := func(t *testing.T) (Store, *miniredis.Miniredis) {
+		return newTestRedisClient(t)
+	}
+	// storeReady stores a ready session with the given hard deadline and,
+	// when idleDeadline is not zero, the given idle deadline.
+	storeReady := func(t *testing.T, client Store, mr *miniredis.Miniredis, id string, expiresAt, idleDeadline time.Time) *types.SandboxInfo {
+		t.Helper()
+		sandbox := newTestSandbox(id, id, expiresAt)
+		sandbox.CreatedAt = time.Now().UTC().Add(-time.Hour)
+		require.NoError(t, client.StoreSandbox(context.Background(), sandbox))
+		if !idleDeadline.IsZero() {
+			_, err := mr.ZAdd("session:idle_expiry", float64(idleDeadline.Unix()), id)
+			require.NoError(t, err)
+		}
+		return sandbox
+	}
+	requireScore := func(t *testing.T, mr *miniredis.Miniredis, key, id string, want time.Time) {
+		t.Helper()
+		score, err := mr.ZScore(key, id)
+		require.NoError(t, err)
+		require.Equal(t, want.Unix(), int64(score))
+	}
+
+	t.Run("activity after the idle deadline is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		idleDeadline := now.Add(-time.Second)
+		storeReady(t, client, mr, "idle", now.Add(time.Hour), idleDeadline)
+
+		require.ErrorIs(t, client.UpdateSessionLastActivity(ctx, "idle", now), ErrNotFound)
+		requireScore(t, mr, "session:idle_expiry", "idle", idleDeadline)
+	})
+
+	t.Run("activity after the hard deadline is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		storeReady(t, client, mr, "hard", now.Add(-time.Second), time.Time{})
+
+		require.ErrorIs(t, client.UpdateSessionLastActivity(ctx, "hard", now), ErrNotFound)
+		_, err := mr.ZScore("session:idle_expiry", "hard")
+		require.Error(t, err, "an expired session must not get an idle deadline")
+	})
+
+	t.Run("activity for a session that is not ready is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		sandbox := newTestSandbox("creating", "creating", time.Now().Add(time.Hour))
+		sandbox.Status = "creating"
+		require.NoError(t, client.StoreSandbox(ctx, sandbox))
+
+		require.ErrorIs(t, client.UpdateSessionLastActivity(ctx, "creating", time.Now()), ErrNotFound)
+		_, err := mr.ZScore("session:idle_expiry", "creating")
+		require.Error(t, err)
+	})
+
+	t.Run("activity before the idle deadline advances it", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		storeReady(t, client, mr, "live", now.Add(time.Hour), now.Add(time.Minute))
+
+		require.NoError(t, client.UpdateSessionLastActivity(ctx, "live", now))
+		requireScore(t, mr, "session:idle_expiry", "live", now.Add(types.DefaultSandboxIdleTimeout))
+	})
+
+	t.Run("TTL update after the idle deadline is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		sandbox := storeReady(t, client, mr, "idle-ttl", now.Add(time.Hour), now.Add(-time.Second))
+
+		for _, extendOnly := range []bool{false, true} {
+			_, err := client.UpdateSandboxExpiry(ctx, "idle-ttl", now.Add(2*time.Hour), extendOnly)
+			require.ErrorIs(t, err, ErrNotFound)
+		}
+		requireScore(t, mr, "session:expiry", "idle-ttl", sandbox.ExpiresAt)
+		stored, err := client.GetSandboxBySessionID(ctx, "idle-ttl")
+		require.NoError(t, err)
+		require.True(t, sandbox.ExpiresAt.Equal(stored.ExpiresAt))
+	})
+
+	t.Run("TTL update after the hard deadline is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		sandbox := storeReady(t, client, mr, "hard-ttl", now.Add(-time.Second), time.Time{})
+
+		_, err := client.UpdateSandboxExpiry(ctx, "hard-ttl", now.Add(time.Hour), false)
+		require.ErrorIs(t, err, ErrNotFound)
+		requireScore(t, mr, "session:expiry", "hard-ttl", sandbox.ExpiresAt)
+	})
+
+	t.Run("TTL update for a session that is not ready is rejected", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		expiresAt := time.Now().UTC().Add(time.Hour)
+		sandbox := newTestSandbox("creating-ttl", "creating-ttl", expiresAt)
+		sandbox.Status = "creating"
+		require.NoError(t, client.StoreSandbox(ctx, sandbox))
+
+		_, err := client.UpdateSandboxExpiry(ctx, "creating-ttl", expiresAt.Add(time.Hour), false)
+		require.ErrorIs(t, err, ErrNotFound)
+		requireScore(t, mr, "session:expiry", "creating-ttl", expiresAt)
+	})
+
+	t.Run("TTL update before both deadlines succeeds", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC()
+		storeReady(t, client, mr, "live-ttl", now.Add(time.Hour), now.Add(time.Minute))
+
+		newExpiresAt := now.Add(2 * time.Hour)
+		updated, err := client.UpdateSandboxExpiry(ctx, "live-ttl", newExpiresAt, false)
+		require.NoError(t, err)
+		require.Equal(t, newExpiresAt.Unix(), updated.ExpiresAt.Unix())
+		requireScore(t, mr, "session:expiry", "live-ttl", newExpiresAt)
+	})
+
+	t.Run("IsSessionExpired", func(t *testing.T) {
+		client, mr := setup(t)
+		t.Cleanup(func() { _ = client.Close() })
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Second)
+		storeReady(t, client, mr, "live", now.Add(time.Hour), now.Add(time.Minute))
+		storeReady(t, client, mr, "no-idle", now.Add(time.Hour), time.Time{})
+		storeReady(t, client, mr, "idle-at-now", now.Add(time.Hour), now)
+		storeReady(t, client, mr, "hard-at-now", now, now.Add(time.Minute))
+
+		for id, want := range map[string]bool{
+			"live":        false,
+			"no-idle":     false,
+			"idle-at-now": true,
+			"hard-at-now": true,
+			"missing":     true,
+		} {
+			expired, err := client.IsSessionExpired(ctx, id, now)
+			require.NoError(t, err, id)
+			require.Equal(t, want, expired, id)
+		}
 	})
 }

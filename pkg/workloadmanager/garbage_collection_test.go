@@ -61,6 +61,9 @@ func (nopStore) ListInactiveSandboxes(_ context.Context, _ time.Time, _ int64) (
 func (nopStore) UpdateSessionLastActivity(_ context.Context, _ string, _ time.Time) error {
 	return nil
 }
+func (nopStore) IsSessionExpired(_ context.Context, _ string, _ time.Time) (bool, error) {
+	return true, nil
+}
 func (nopStore) Close() error { return nil }
 
 // gcFakeStore is a controllable store for GC tests.
@@ -76,6 +79,20 @@ type gcFakeStore struct {
 	deleted []string
 	// inactiveCutoff captures the `before` argument passed to ListInactiveSandboxes.
 	inactiveCutoff time.Time
+	// recheck maps sessionID → result of IsSessionExpired; missing entries are expired.
+	recheck map[string]bool
+	// recheckErr maps sessionID → error returned by IsSessionExpired.
+	recheckErr map[string]error
+}
+
+func (f *gcFakeStore) IsSessionExpired(_ context.Context, sessionID string, _ time.Time) (bool, error) {
+	if err, ok := f.recheckErr[sessionID]; ok {
+		return false, err
+	}
+	if expired, ok := f.recheck[sessionID]; ok {
+		return expired, nil
+	}
+	return true, nil
 }
 
 func (f *gcFakeStore) ListInactiveSandboxes(_ context.Context, before time.Time, _ int64) ([]*types.SandboxInfo, error) {
@@ -233,4 +250,35 @@ func TestGarbageCollector_once_k8sDeleteFailurePreservesSession(t *testing.T) {
 			assert.Empty(t, fs.deleted, "failed Kubernetes deletion must preserve the session for retry")
 		})
 	}
+}
+
+// A session listed as expired is re-checked right before deletion, so one that
+// is no longer expired keeps its Kubernetes resource and store entry, and a
+// failed re-check skips the session until the next run.
+func TestGarbageCollector_once_recheckBeforeDelete(t *testing.T) {
+	fs := &gcFakeStore{
+		inactive: []*types.SandboxInfo{
+			{SessionID: "still-expired", Kind: types.SandboxKind, Name: "sb-still-expired", SandboxNamespace: "default"},
+			{SessionID: "not-expired", Kind: types.SandboxKind, Name: "sb-not-expired", SandboxNamespace: "default"},
+		},
+		expired: []*types.SandboxInfo{
+			{SessionID: "recheck-failed", Kind: types.SandboxClaimsKind, Name: "claim-recheck-failed", SandboxNamespace: "default"},
+		},
+		recheck:    map[string]bool{"not-expired": false},
+		recheckErr: map[string]error{"recheck-failed": fmt.Errorf("store unavailable")},
+	}
+	gc := newTestGC(fs)
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	gc.k8sClient.dynamicClient = dc
+
+	gc.once()
+
+	assert.Equal(t, []string{"still-expired"}, fs.deleted)
+	var deletedNames []string
+	for _, action := range dc.Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			deletedNames = append(deletedNames, del.GetName())
+		}
+	}
+	assert.Equal(t, []string{"sb-still-expired"}, deletedNames)
 }

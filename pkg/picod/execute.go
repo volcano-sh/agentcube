@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -136,7 +137,7 @@ func (s *Server) ExecuteHandler(c *gin.Context) {
 	var exitCode int
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		exitCode = TimeoutExitCode
-		fmt.Fprintf(&stderr, "Command timed out after %.0f seconds", timeoutDuration.Seconds())
+		fmt.Fprintf(&stderr, "Command timed out after %s seconds", strconv.FormatFloat(timeoutDuration.Seconds(), 'f', -1, 64))
 	} else if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
 	} else {

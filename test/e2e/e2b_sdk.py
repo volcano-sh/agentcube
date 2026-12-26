@@ -68,6 +68,23 @@ class TestE2B(unittest.TestCase):
         with self.assertRaises(SandboxNotFoundException):
             sandbox.get_info()
 
+    def test_reconnect(self):
+        self.metadata["agentcube.io/idle-timeout"] = "20"
+        # Create the control last. Its removal proves GC ran past both original idle deadlines.
+        with self.create() as active, self.create() as idle:
+            expiry = active.get_info().end_at
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                time.sleep(4)
+                Sandbox.connect(active.sandbox_id, timeout=30, **OPTIONS)
+                try:
+                    idle.get_info()
+                except SandboxNotFoundException:
+                    break
+            else:
+                self.fail("Idle sandbox was not collected")
+            self.assertEqual(active.get_info().end_at, expiry)
+
     def test_list(self):
         with self.create() as first, self.create() as second:
             pages = Sandbox.list(query=SandboxQuery(metadata=self.metadata), limit=1, **OPTIONS)

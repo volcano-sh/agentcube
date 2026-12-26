@@ -60,11 +60,19 @@ E2E_CLEAN_CLUSTER=false ./test/e2e/run_e2e.sh
 E2E_SKIP_SETUP=true ./test/e2e/run_e2e.sh
 ```
 
-### E2B Python SDK (optional)
+### E2B SDKs
 
 Deploy the [E2B runtime](../../example/e2b-code-interpreter/README.md) with Router OIDC disabled.
-Forward the Router to localhost:8081 and run `uv run test/e2e/e2b_sdk.py -v`.
-Hosts under `*.ac.localhost` must resolve to loopback.
+Forward the Router to localhost:8081. Hosts under `*.ac.localhost` must resolve to loopback.
+From the repository root, run either suite with uv or Node.js 22+.
+
+```bash
+uv run test/e2e/e2b_sdk.py -v
+npm install --no-save --ignore-scripts --package-lock=false @e2b/code-interpreter@2.9.1
+node --test test/e2e/e2b_sdk.mjs
+```
+
+The `e2b-sdk-e2e-test` CI job runs both suites on kind, first with cold starts and then with a warm pool.
 
 ## Test Cases
 

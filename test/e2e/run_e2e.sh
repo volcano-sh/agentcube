@@ -6,6 +6,7 @@ IFS=$'\n\t'
 E2E_CLUSTER_NAME=${E2E_CLUSTER_NAME:-agentcube-e2e}
 E2E_CLEAN_CLUSTER=${E2E_CLEAN_CLUSTER:-true}
 E2E_SKIP_SETUP=${E2E_SKIP_SETUP:-false}
+E2E_SUITE=${E2E_SUITE:-native}
 if [ -z "${MTLS_ENABLED+x}" ]; then
     if [ "${E2E_SKIP_SETUP}" = "true" ]; then
         MTLS_ENABLED=false
@@ -341,12 +342,17 @@ run_setup() {
     # We assume we are in the project root
     make docker-build
     make docker-build-router
-    make docker-build-picod
 
     step "Loading images into Kind..."
     kind load docker-image "${WORKLOAD_MANAGER_IMAGE}" --name "${E2E_CLUSTER_NAME}"
     kind load docker-image "${ROUTER_IMAGE}" --name "${E2E_CLUSTER_NAME}"
-    kind load docker-image "${PICOD_IMAGE}" --name "${E2E_CLUSTER_NAME}"
+    if [ "${E2E_SUITE}" = "e2b" ]; then
+        docker build --provenance=false -t e2b-code-interpreter:latest example/e2b-code-interpreter
+        kind load docker-image e2b-code-interpreter:latest --name "${E2E_CLUSTER_NAME}"
+    else
+        make docker-build-picod
+        kind load docker-image "${PICOD_IMAGE}" --name "${E2E_CLUSTER_NAME}"
+    fi
 
     deploy_redis
 
@@ -415,6 +421,10 @@ run_setup() {
     step "Creating ServiceAccount and Token..."
     kubectl create serviceaccount e2e-test -n "${AGENTCUBE_NAMESPACE}" || true
     kubectl create clusterrolebinding e2e-test-binding --clusterrole=workloadmanager --serviceaccount="${AGENTCUBE_NAMESPACE}:e2e-test" || true
+
+    if [ "${E2E_SUITE}" = "e2b" ]; then
+        return
+    fi
 
     step "Creating test AgentRuntimes..."
     kubectl create namespace "${WORKLOAD_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
@@ -579,6 +589,25 @@ for i in $(seq 1 30); do
     fi
     sleep 2
 done
+
+if [ "${E2E_SUITE}" = "e2b" ]; then
+    export ROUTER_LOCAL_PORT
+    trap 'collect_component_logs' ERR
+    manifest=example/e2b-code-interpreter/code-interpreter.yaml
+
+    for size in 0 2; do
+        step "E2B SDKs with warmPoolSize=$size"
+        sed -E "s/^  warmPoolSize: .*/  warmPoolSize: $size/" "$manifest" | kubectl apply -f -
+        kubectl wait --for=condition=Ready codeinterpreter/e2b-code-interpreter --timeout=60s
+        if [ "$size" -gt 0 ]; then
+            kubectl wait --for=create sandboxwarmpool/e2b-code-interpreter --timeout=60s
+            kubectl wait --for=jsonpath='{.status.readyReplicas}'="$size" sandboxwarmpool/e2b-code-interpreter --timeout=180s
+        fi
+        uv run test/e2e/e2b_sdk.py -v
+        node --test test/e2e/e2b_sdk.mjs
+    done
+    exit 0
+fi
 
 # Setup Python virtual environment for testing
 if [ ! -d "$E2E_VENV_DIR" ]; then

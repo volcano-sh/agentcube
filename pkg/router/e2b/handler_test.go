@@ -344,3 +344,46 @@ func TestHandler_CreateSandboxErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsupportedRoutes(t *testing.T) {
+	engine := newTestEngine(nil, nil)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/sandboxes/sess-1/pause"},
+		{http.MethodPost, "/sandboxes/sess-1/resume"},
+		{http.MethodPost, "/sandboxes/sess-1/fork"},
+		{http.MethodPost, "/sandboxes/sess-1/snapshots"},
+		{http.MethodGet, "/snapshots"},
+		{http.MethodGet, "/sandboxes/metrics"},
+		{http.MethodPut, "/sandboxes/sess-1/network"},
+		{http.MethodGet, "/templates/base/builds/build-1/status"},
+		{http.MethodPost, "/v3/templates"},
+		{http.MethodDelete, "/secrets/key"},
+		{http.MethodGet, "/volumes"},
+		{http.MethodPut, "/volumecontent/vol/file"},
+		{http.MethodPatch, "/volumecontent/vol/path"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			require.Equal(t, http.StatusNotImplemented, w.Code)
+			var response ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			assert.Equal(t, w.Code, response.Code)
+			assert.NotEmpty(t, response.Message)
+		})
+	}
+}
+
+func TestUnknownRoutes(t *testing.T) {
+	engine := newTestEngine(nil, nil)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/sandboxes/id/pause"},
+		{http.MethodGet, "/templates/base/unknown"},
+		{http.MethodGet, "/v1/unknown"},
+		{http.MethodGet, "/v2/sandboxes/id/unknown"},
+	} {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		assert.Equal(t, http.StatusNotFound, w.Code, "%s %s", tc.method, tc.path)
+	}
+}

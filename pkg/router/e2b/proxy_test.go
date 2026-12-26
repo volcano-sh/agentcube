@@ -74,6 +74,7 @@ func TestDataPlaneRouting(t *testing.T) {
 		{envdHost, "[fd00::1]:49983", "/files?path=%2Ftmp%2Fa+b"},
 		{"49999-" + testID + ".example.org", "[fd00::1]:49999", "/execute"},
 		{"8080-" + strings.ToUpper(testID) + ".example.org", "[fd00::1]:8080", "/init"},
+		{"8080-" + testID + ".example.org", "[fd00::1]:8080", "/sandboxes/" + testID + "/pause"},
 	} {
 		t.Run(tt.host, func(t *testing.T) {
 			st := newProxyStore()
@@ -98,7 +99,7 @@ func TestDataPlaneRouting(t *testing.T) {
 			req.Header.Set("X-Forwarded-For", "untrusted")
 			req.Header.Set("X-Access-Token", "client-token")
 			w := httptest.NewRecorder()
-			NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), transport).ServeHTTP(w, req)
+			NewHandler(st, nil).WithDataPlane(newTestEngine(st, nil), transport).ServeHTTP(w, req)
 			assert.Equal(t, []string{testID, testID}, st.refreshed)
 			assert.Equal(t, http.StatusCreated, w.Code)
 			assert.Equal(t, "ok", w.Header().Get("X-Result"))

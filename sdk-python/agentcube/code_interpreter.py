@@ -178,8 +178,8 @@ class CodeInterpreterClient:
         """
         Stop and delete the session.
 
-        This terminates the Code Interpreter instance and releases all resources.
-        After calling this, the session_id can no longer be reused.
+        If deletion fails, the client keeps the session ID so you can call
+        stop() again to retry deletion.
         """
         if self.dp_client:
             self.dp_client.close()
@@ -187,8 +187,8 @@ class CodeInterpreterClient:
 
         if self.session_id:
             self.logger.info(f"Deleting session {self.session_id}...")
-            self.cp_client.delete_session(self.session_id)
-            self.session_id = None
+            if self.cp_client.delete_session(self.session_id):
+                self.session_id = None
 
         self.cp_client.close()
 

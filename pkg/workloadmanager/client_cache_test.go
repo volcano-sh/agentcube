@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -570,6 +571,53 @@ func TestTokenCache_Remove(t *testing.T) {
 
 // Note: TestTokenCache_Size removed - it only verified that Size() returns
 // the count of entries, which is trivial getter behavior.
+
+func TestTokenCache_SetSkipsExpiredJWT(t *testing.T) {
+	cache := NewTokenCache(1, time.Minute)
+	cache.Set("valid", true, "alice")
+	cache.Set(createTestJWT(time.Now().Add(-time.Minute).Unix()), true, "bob")
+
+	found, _, username := cache.Get("valid")
+	assert.True(t, found, "an expired token must not evict a live entry")
+	assert.Equal(t, "alice", username)
+}
+
+func TestTokenCache_JWTExpiryOverridesSlidingTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(1, 10*time.Minute)
+		token := createTestJWT(time.Now().Add(time.Minute).Unix())
+		cache.Set(token, true, "alice")
+
+		time.Sleep(30 * time.Second)
+		found, authenticated, _ := cache.Get(token)
+		assert.True(t, found && authenticated)
+
+		time.Sleep(30 * time.Second)
+		found, authenticated, _ = cache.Get(token)
+		assert.False(t, found)
+		assert.False(t, authenticated)
+		assert.Zero(t, cache.Size())
+	})
+}
+
+func TestTokenCache_MalformedExpiryUsesSlidingTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(1, time.Minute)
+		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":"invalid"}`))
+		token := "header." + payload + ".signature"
+		cache.Set(token, true, "alice")
+
+		time.Sleep(40 * time.Second)
+		found, _, _ := cache.Get(token)
+		assert.True(t, found)
+		time.Sleep(40 * time.Second)
+		found, _, _ = cache.Get(token)
+		assert.True(t, found)
+		time.Sleep(2 * time.Minute)
+		found, _, _ = cache.Get(token)
+		assert.False(t, found)
+	})
+}
 
 func TestTokenCache_NotAuthenticated(t *testing.T) {
 	cache := NewTokenCache(10, 5*time.Minute)

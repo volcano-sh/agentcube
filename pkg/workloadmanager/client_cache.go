@@ -203,6 +203,7 @@ type tokenCacheEntry struct {
 	authenticated bool
 	username      string
 	lastAccess    time.Time
+	tokenExpiry   time.Time // JWT exp claim; zero means no expiry parsed
 	element       *list.Element
 }
 
@@ -243,22 +244,28 @@ func (c *TokenCache) Get(token string) (found bool, authenticated bool, username
 		return false, false, ""
 	}
 
-	// Check if entry is expired; evict stale entries to prevent memory leak.
-	// This mirrors ClientCache.Get which correctly removes expired entries.
-	if time.Since(entry.lastAccess) > c.ttl {
+	// A cache hit can extend the idle TTL, but never the JWT lifetime.
+	now := time.Now()
+	if now.Sub(entry.lastAccess) > c.ttl || (!entry.tokenExpiry.IsZero() && !now.Before(entry.tokenExpiry)) {
 		c.lruList.Remove(entry.element)
 		delete(c.cache, token)
 		return false, false, ""
 	}
 
-	// Move to front on access for proper LRU ordering and sliding TTL.
-	entry.lastAccess = time.Now()
+	entry.lastAccess = now
 	c.lruList.MoveToFront(entry.element)
 	return true, entry.authenticated, entry.username
 }
 
 // Set stores a token validation result in cache
 func (c *TokenCache) Set(token string, authenticated bool, username string) {
+	expiry := parseJWTExpiry(token)
+	if !expiry.IsZero() && !time.Now().Before(expiry) {
+		// An expired token must not displace a live entry.
+		c.Remove(token)
+		return
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -268,6 +275,7 @@ func (c *TokenCache) Set(token string, authenticated bool, username string) {
 		entry.authenticated = authenticated
 		entry.username = username
 		entry.lastAccess = time.Now()
+		entry.tokenExpiry = expiry
 		c.lruList.MoveToFront(entry.element)
 		return
 	}
@@ -283,6 +291,7 @@ func (c *TokenCache) Set(token string, authenticated bool, username string) {
 		authenticated: authenticated,
 		username:      username,
 		lastAccess:    time.Now(),
+		tokenExpiry:   expiry,
 	}
 	entry.element = c.lruList.PushFront(entry)
 	c.cache[token] = entry

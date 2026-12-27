@@ -183,9 +183,10 @@ func TestListExpiredSandboxes_ExactDeadline(t *testing.T) {
 	c, _ := newTestRedisClient(t)
 	cutoff := time.Now().UTC().Truncate(time.Second).Add(100 * time.Millisecond)
 
-	// Both deadlines have the same whole-second score in the expiry index.
-	due := newTestSandbox("sb-1", "sess-1", cutoff)
-	live := newTestSandbox("sb-2", "sess-2", cutoff.Add(800*time.Millisecond))
+	// Redis breaks whole-second ties by session ID. Put the live sandbox first
+	// to catch a lookup that stops at the first future deadline.
+	due := newTestSandbox("sb-1", "sess-2", cutoff)
+	live := newTestSandbox("sb-2", "sess-1", cutoff.Add(800*time.Millisecond))
 	assert.NoError(t, c.StoreSandbox(ctx, due))
 	assert.NoError(t, c.StoreSandbox(ctx, live))
 

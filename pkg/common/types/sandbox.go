@@ -177,8 +177,9 @@ func (r *CreateE2BSandboxRequest) RequestedIdleTimeout() time.Duration {
 }
 
 type UpdateSandboxTTLRequest struct {
-	// TTL is the requested lifetime in seconds from now.
-	TTL int64 `json:"ttl"`
+	// TTL is the requested lifetime in seconds from now. It is required.
+	// Zero expires the session immediately and is only valid in "set" mode.
+	TTL *int64 `json:"ttl"`
 	// Mode controls how the new expiration is applied:
 	// - "set" (default): sets ExpiresAt to now + TTL
 	// - "extend": sets ExpiresAt to max(currentExpiresAt, now + TTL)
@@ -202,8 +203,13 @@ func validateDurationSeconds(field string, seconds int64) error {
 }
 
 func (r *UpdateSandboxTTLRequest) Validate() error {
-	if err := validateDurationSeconds("ttl", r.TTL); err != nil {
-		return err
+	if r.TTL == nil {
+		return fmt.Errorf("ttl is required")
+	}
+	if *r.TTL != 0 || r.Mode == "extend" {
+		if err := validateDurationSeconds("ttl", *r.TTL); err != nil {
+			return err
+		}
 	}
 	switch r.Mode {
 	case "", "set", "extend":
@@ -214,7 +220,10 @@ func (r *UpdateSandboxTTLRequest) Validate() error {
 }
 
 func (r *UpdateSandboxTTLRequest) RequestedTTL() time.Duration {
-	return time.Duration(r.TTL) * time.Second
+	if r.TTL == nil {
+		return 0
+	}
+	return time.Duration(*r.TTL) * time.Second
 }
 
 func (car *CreateSandboxRequest) Validate() error {

@@ -277,15 +277,21 @@ func TestCreateSandboxRequest_IdleTimeout(t *testing.T) {
 }
 
 func TestUpdateSandboxTTLRequest_Validate(t *testing.T) {
-	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120}).Validate())
-	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "set"}).Validate())
-	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "extend"}).Validate())
-	assert.Equal(t, 120*time.Second, (&UpdateSandboxTTLRequest{TTL: 120}).RequestedTTL())
+	for _, mode := range []string{"", "set", "extend"} {
+		assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](120), Mode: mode}).Validate())
+		assert.Error(t, (&UpdateSandboxTTLRequest{Mode: mode}).Validate())
+		assert.Error(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](-5), Mode: mode}).Validate())
+		assert.Error(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](1 << 62), Mode: mode}).Validate())
+	}
+	assert.Equal(t, 120*time.Second, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](120)}).RequestedTTL())
+	assert.Zero(t, (&UpdateSandboxTTLRequest{}).RequestedTTL())
 
-	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 0}).Validate())
-	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: -5}).Validate())
-	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 1 << 62}).Validate())
-	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: 120, Mode: "invalid"}).Validate())
+	// Zero expires the session, so it is valid for "set" but not for "extend".
+	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](0)}).Validate())
+	assert.NoError(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](0), Mode: "set"}).Validate())
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](0), Mode: "extend"}).Validate())
+
+	assert.Error(t, (&UpdateSandboxTTLRequest{TTL: ptr.To[int64](120), Mode: "invalid"}).Validate())
 }
 
 func TestCreateSandboxRequest_ValidateMetadata(t *testing.T) {

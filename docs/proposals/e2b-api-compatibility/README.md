@@ -65,7 +65,7 @@ Configure the SDK domain (for example, `E2B_DOMAIN=sandbox.example.com`) and rou
 | `GET /v2/sandboxes` | 200 | List active sessions in `default` across owners. Filter by metadata, state, template, or start time. Pass `X-Next-Token` as `nextToken` for the next page. |
 | `GET /sandboxes/{id}` | 200 | Return active session details, including the envd token when present. Inactive or missing sessions return 404. |
 | `DELETE /sandboxes/{id}` | 204 | Forward to WM `DELETE /v1/sandboxes/{id}` to remove the Sandbox or SandboxClaim and Store entry. |
-| `POST /sandboxes/{id}/timeout` | 204 | Call WM `PATCH /v1/sandboxes/{id}/ttl` in `set` mode to set expiry to now plus the requested timeout. |
+| `POST /sandboxes/{id}/timeout` | 204 | Call WM `PATCH /v1/sandboxes/{id}/ttl` in `set` mode to set expiry to now plus the requested timeout. A timeout of 0 expires the sandbox immediately. |
 | `POST /v2/sandboxes/{id}/connect` | 200 | Require an active session with an envd version. Extend expiry to at least now plus the requested timeout (default 300 seconds), refresh activity, and return connection details. |
 | `GET /health` | 200 | Check Router liveness without authentication. |
 

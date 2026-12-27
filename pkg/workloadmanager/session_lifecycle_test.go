@@ -99,6 +99,58 @@ func (m *sessionMemStore) DeleteSandboxBySessionID(_ context.Context, sessionID 
 	return nil
 }
 
+func TestUpdateSandboxTTL_Zero(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	priv, pubPEM := generateTestRSAKeyPair(t)
+	setCachedPublicKeyForTest(t, pubPEM)
+	token := signTestIdentityToken(t, priv, "owner-a")
+
+	const (
+		sandboxPath = "/v1/sandboxes/sess-a/ttl"
+		nativePath  = "/v1/code-interpreter/sessions/sess-a/ttl"
+	)
+	for _, tc := range []struct {
+		name, path, body string
+		wantCode         int
+	}{
+		{"sandbox set zero", sandboxPath, `{"ttl":0,"mode":"set"}`, http.StatusOK},
+		{"sandbox extend zero", sandboxPath, `{"ttl":0,"mode":"extend"}`, http.StatusBadRequest},
+		{"sandbox missing ttl", sandboxPath, `{"mode":"set"}`, http.StatusBadRequest},
+		{"native set zero", nativePath, `{"ttl":0,"mode":"set"}`, http.StatusBadRequest},
+		{"native missing ttl", nativePath, `{"mode":"set"}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			expiresAt := now.Add(5 * time.Minute)
+			sandbox := &types.SandboxInfo{
+				WorkloadKind: types.CodeInterpreterKind,
+				SessionID:    "sess-a",
+				OwnerID:      "owner-a",
+				Status:       types.SandboxStatusReady,
+				CreatedAt:    now,
+				ExpiresAt:    expiresAt,
+				MaxExpiresAt: now.Add(30 * time.Minute),
+			}
+			srv := newFakeServer()
+			srv.storeClient = &sessionMemStore{items: map[string]*types.SandboxInfo{"sess-a": sandbox}}
+			srv.setupRoutes()
+
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(identityJWTHeader, token)
+			srv.router.ServeHTTP(w, req)
+
+			require.Equal(t, tc.wantCode, w.Code, w.Body.String())
+			if tc.wantCode == http.StatusOK {
+				assert.False(t, sandbox.IsActive(time.Now()))
+			} else {
+				assert.Equal(t, expiresAt, sandbox.ExpiresAt)
+			}
+		})
+	}
+}
+
 func TestSessionLifecycleHandlers_OwnershipWorkloadKindAndTTL(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	priv, pubPEM := generateTestRSAKeyPair(t)

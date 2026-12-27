@@ -577,7 +577,7 @@ func (s *Server) handleUpdateCodeInterpreterSessionTTL(c *gin.Context) {
 		return
 	}
 
-	sandbox, req := s.loadTTLUpdate(c)
+	sandbox, req := s.loadTTLUpdate(c, false)
 	if sandbox == nil {
 		return
 	}
@@ -593,14 +593,15 @@ func (s *Server) handleUpdateSandboxTTL(c *gin.Context) {
 	if !ok {
 		return
 	}
-	sandbox, req := s.loadTTLUpdate(c)
+	// The E2B API allows a zero timeout to expire a sandbox immediately.
+	sandbox, req := s.loadTTLUpdate(c, true)
 	if sandbox == nil {
 		return
 	}
 	s.updateSandboxTTL(c, sandbox, ownerID, req)
 }
 
-func (s *Server) loadTTLUpdate(c *gin.Context) (*types.SandboxInfo, *types.UpdateSandboxTTLRequest) {
+func (s *Server) loadTTLUpdate(c *gin.Context, allowZero bool) (*types.SandboxInfo, *types.UpdateSandboxTTLRequest) {
 	var req types.UpdateSandboxTTLRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, "Invalid request body")
@@ -608,6 +609,10 @@ func (s *Server) loadTTLUpdate(c *gin.Context) (*types.SandboxInfo, *types.Updat
 	}
 	if err := req.Validate(); err != nil {
 		respondError(c, http.StatusBadRequest, err.Error())
+		return nil, nil
+	}
+	if !allowZero && *req.TTL == 0 {
+		respondError(c, http.StatusBadRequest, "ttl must be greater than zero")
 		return nil, nil
 	}
 

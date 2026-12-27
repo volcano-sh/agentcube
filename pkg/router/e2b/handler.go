@@ -25,6 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/ptr"
 
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 	"github.com/volcano-sh/agentcube/pkg/store"
@@ -110,7 +111,7 @@ func (h *Handler) handleSetTimeout(c *gin.Context) {
 }
 
 func (h *Handler) handleConnect(c *gin.Context) {
-	req := bindTTL(c, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: defaultConnectTimeoutSeconds})
+	req := bindTTL(c, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: ptr.To[int64](defaultConnectTimeoutSeconds)})
 	if req == nil {
 		return
 	}
@@ -144,7 +145,7 @@ func bindTTL(c *gin.Context, req types.UpdateSandboxTTLRequest) *types.UpdateSan
 		return nil
 	}
 	if body.Timeout != nil {
-		req.TTL = *body.Timeout
+		req.TTL = body.Timeout
 	}
 	if err := req.Validate(); err != nil {
 		respondError(c, http.StatusBadRequest, "invalid timeout")

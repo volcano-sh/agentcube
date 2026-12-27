@@ -110,7 +110,7 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = target
-			pr.Out.Host = target
+			pr.Out.Host = pr.In.Host
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {

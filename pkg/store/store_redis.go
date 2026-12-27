@@ -332,8 +332,7 @@ func (rs *redisStore) ListAllActiveSandboxes(ctx context.Context, namespace stri
 	return filterAndSortActiveSandboxes(ready, namespace, now), nil
 }
 
-// ListExpiredSandboxes returns up to limit sandboxes whose ExpiresAt is before.
-// It uses a sorted-set index and is linear in the number of results.
+// ListExpiredSandboxes returns up to limit sandboxes expiring at or before the cutoff.
 func (rs *redisStore) ListExpiredSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -350,7 +349,18 @@ func (rs *redisStore) ListExpiredSandboxes(ctx context.Context, before time.Time
 		return nil, fmt.Errorf("ListExpiredSandboxes: ZRangeByScore failed: %w", err)
 	}
 
-	return rs.loadSandboxesBySessionIDs(ctx, ids)
+	sandboxes, err := rs.loadSandboxesBySessionIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	// The index stores whole seconds, so a candidate can still be live within the cutoff second.
+	expired := sandboxes[:0]
+	for _, sb := range sandboxes {
+		if !sb.ExpiresAt.After(before) {
+			expired = append(expired, sb)
+		}
+	}
+	return expired, nil
 }
 
 // ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at

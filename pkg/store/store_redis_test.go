@@ -178,6 +178,32 @@ func TestListExpiredSandboxes(t *testing.T) {
 	}
 }
 
+func TestListExpiredSandboxes_ExactDeadline(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newTestRedisClient(t)
+	cutoff := time.Now().UTC().Truncate(time.Second).Add(100 * time.Millisecond)
+
+	// Both deadlines have the same whole-second score in the expiry index.
+	due := newTestSandbox("sb-1", "sess-1", cutoff)
+	live := newTestSandbox("sb-2", "sess-2", cutoff.Add(800*time.Millisecond))
+	assert.NoError(t, c.StoreSandbox(ctx, due))
+	assert.NoError(t, c.StoreSandbox(ctx, live))
+
+	for _, tc := range []struct {
+		before time.Time
+		want   []*types.SandboxInfo
+	}{
+		{due.ExpiresAt.Add(-time.Millisecond), nil},
+		{due.ExpiresAt, []*types.SandboxInfo{due}},
+		{live.ExpiresAt.Add(-time.Millisecond), []*types.SandboxInfo{due}},
+		{live.ExpiresAt, []*types.SandboxInfo{due, live}},
+	} {
+		expired, err := c.ListExpiredSandboxes(ctx, tc.before, 10)
+		assert.NoError(t, err)
+		assert.ElementsMatch(t, tc.want, expired, "cutoff %v", tc.before)
+	}
+}
+
 func TestListInactiveSandboxes(t *testing.T) {
 	ctx := context.Background()
 	c, _ := newTestRedisClient(t)

@@ -12,5 +12,5 @@
   - Workload Manager uses controller-runtime; reconcile CRDs via `pkg/workloadmanager` helpers and keep DeepCopy/client code fresh (`make gen-all`).
   - Store implementations in `pkg/store` support Redis/ValKey—reuse `store.Storage()` instead of new clients.
   - Tests live beside code (`pkg/router/*_test.go`, `pkg/workloadmanager/*_test.go`); E2E cases under `test/e2e` document flows.
-- **Docs to consult**: `docs/design/agentcube-proposal.md` for architecture, `docs/devguide/copilot-agent-guide.md` for detailed conventions, `test/e2e/README.md` for end-to-end setup.
+- **Docs to consult**: `docs/design/agentcube-proposal.md` for architecture, `CONTRIBUTING.md` for contributor workflow, `test/e2e/README.md` for end-to-end setup.
 - **PR hygiene**: Include generated file updates, keep binaries out of git (`bin/`). Favor minimal deps and avoid re-implementing helpers already in `pkg/common` and `pkg/workloadmanager/utils.go`.

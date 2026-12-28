@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections.abc import Callable
@@ -16,6 +17,8 @@ from typing import Annotated, Any, Optional
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
+
+logger = logging.getLogger(__name__)
 
 # In-process cache of live CodeInterpreterClient instances for session_reuse.
 # Not shared across processes or replicas — keep Deployment replicas at 1 or use sticky routing.
@@ -139,7 +142,7 @@ def _run_in_new_session(client: Any, session_reuse: bool, op: Callable[[Any], An
             try:
                 client.stop()
             except Exception:
-                pass
+                logger.warning("Failed to stop sandbox session %s", new_session_id, exc_info=True)
         raise
 
 

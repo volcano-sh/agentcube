@@ -20,6 +20,7 @@ class _FakeClient:
     live: set[str] = set()
     created = 0
     error: Exception | None = None
+    stop_error: Exception | None = None
 
     def __init__(self, session_id=None, **_kwargs):
         if session_id is None:
@@ -39,6 +40,8 @@ class _FakeClient:
         return "ok"
 
     def stop(self):
+        if self.stop_error:
+            raise self.stop_error
         self.live.discard(self.session_id)
         self.session_id = None
 
@@ -52,6 +55,7 @@ class TestSessionCleanup(unittest.TestCase):
         _FakeClient.live = set()
         _FakeClient.created = 0
         _FakeClient.error = None
+        _FakeClient.stop_error = None
         server._SESSIONS.clear()
 
     def _call(self, error=None, **arguments):
@@ -73,6 +77,16 @@ class TestSessionCleanup(unittest.TestCase):
                     self.assertTrue(self._call(error, session_reuse=session_reuse).is_error)
                     self.assertEqual(_FakeClient.live, set())
                     self.assertEqual(server._SESSIONS, {})
+
+    def test_failed_cleanup_is_logged_and_keeps_tool_error(self):
+        _FakeClient.stop_error = RuntimeError("stop failed")
+        with self.assertLogs(server.logger, "WARNING") as logs:
+            result = self._call(CommandExecutionError(7, "tool failed"), session_reuse=True)
+        self.assertTrue(result.is_error)
+        self.assertIn("tool failed", result.content[0].text)
+        self.assertNotIn("stop failed", result.content[0].text)
+        self.assertIn("new-1", logs.output[0])
+        self.assertIn("stop failed", logs.output[0])
 
     def test_failed_first_call_drops_session_lost_by_router(self):
         self.assertTrue(self._call(SessionNotFoundError("gone"), session_reuse=True).is_error)

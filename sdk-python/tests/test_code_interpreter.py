@@ -215,6 +215,29 @@ class TestContextManager(unittest.TestCase):
 class TestResourceLeakPrevention(unittest.TestCase):
     """Test that resources are cleaned up on failure."""
 
+    def test_stop_retries_failed_deletion(self):
+        for status in (204, 404):
+            with self.subTest(status=status):
+                client = CodeInterpreterClient(
+                    workload_manager_url="http://manager",
+                    router_url="http://router",
+                    session_id="retry-session",
+                )
+                failed = requests.Response()
+                failed.status_code = 503
+                failed._content = b"Service unavailable"
+                done = requests.Response()
+                done.status_code = status
+
+                with patch.object(client.cp_client.session, "delete", side_effect=[failed, done]) as delete:
+                    client.stop()
+                    self.assertEqual(client.session_id, "retry-session")
+
+                    client.stop()
+                    self.assertIsNone(client.session_id)
+                    client.stop()
+                    self.assertEqual(delete.call_count, 2)
+
     @patch('agentcube.code_interpreter.CodeInterpreterDataPlaneClient')
     @patch('agentcube.code_interpreter.ControlPlaneClient')
     def test_cleanup_on_dp_init_failure(self, mock_cp_class, mock_dp_class):

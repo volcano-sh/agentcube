@@ -69,7 +69,7 @@ func (h *Handler) handleListSandboxes(c *gin.Context) {
 	}
 	now := time.Now()
 	for _, sb := range sandboxes {
-		if !sb.IsActive(now) || !q.matches(sb) {
+		if !sb.IsE2B() || !sb.IsActive(now) || !q.matches(sb) {
 			continue
 		}
 		if len(page) == q.limit {

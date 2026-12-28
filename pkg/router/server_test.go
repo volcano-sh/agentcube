@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/volcano-sh/agentcube/pkg/common/types"
 	"github.com/volcano-sh/agentcube/pkg/router/e2b"
 )
 
@@ -472,10 +473,18 @@ func TestServer_E2BDeleteSandbox(t *testing.T) {
 	}))
 	defer wm.Close()
 
+	now := time.Now().UTC()
+	st := &fakeStoreClient{sandbox: &types.SandboxInfo{
+		SessionID:       "sess-1",
+		Status:          types.SandboxStatusReady,
+		CreatedAt:       now,
+		ExpiresAt:       now.Add(time.Hour),
+		EnvdAccessToken: "envd-token",
+	}}
 	wmClient := &workloadManagerClient{baseURL: wm.URL + "/", httpClient: wm.Client()}
 	s := &Server{
 		config:     &Config{},
-		e2bHandler: e2b.NewHandler(nil, wmClient),
+		e2bHandler: e2b.NewHandler(st, wmClient),
 	}
 	s.setupRoutes()
 
@@ -519,8 +528,16 @@ func TestServer_E2BSetTimeout(t *testing.T) {
 	}))
 	defer wm.Close()
 
+	now := time.Now().UTC()
+	st := &fakeStoreClient{sandbox: &types.SandboxInfo{
+		SessionID:       "sess-1",
+		Status:          types.SandboxStatusReady,
+		CreatedAt:       now,
+		ExpiresAt:       now.Add(time.Hour),
+		EnvdAccessToken: "envd-token",
+	}}
 	client := &workloadManagerClient{baseURL: wm.URL, httpClient: wm.Client()}
-	s := &Server{config: &Config{}, e2bHandler: e2b.NewHandler(nil, client)}
+	s := &Server{config: &Config{}, e2bHandler: e2b.NewHandler(st, client)}
 	s.setupRoutes()
 
 	w := httptest.NewRecorder()

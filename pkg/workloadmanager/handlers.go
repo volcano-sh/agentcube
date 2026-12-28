@@ -581,7 +581,7 @@ func (s *Server) handleUpdateCodeInterpreterSessionTTL(c *gin.Context) {
 	if sandbox == nil {
 		return
 	}
-	if sandbox.WorkloadKind != types.CodeInterpreterKind {
+	if sandbox.WorkloadKind != types.CodeInterpreterKind || sandbox.IsE2B() {
 		respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", c.Param("sessionId")))
 		return
 	}
@@ -703,7 +703,7 @@ func (s *Server) handleDeleteSandboxByKind(c *gin.Context, expectedKind string) 
 		return
 	}
 
-	if expectedKind != "" && sandbox.WorkloadKind != "" && sandbox.WorkloadKind != expectedKind {
+	if expectedKind != "" && (sandbox.IsE2B() || (sandbox.WorkloadKind != "" && sandbox.WorkloadKind != expectedKind)) {
 		respondError(c, http.StatusNotFound, fmt.Sprintf("Session ID %s not found", sessionID))
 		return
 	}

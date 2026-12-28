@@ -60,7 +60,10 @@ func TestListSandboxes(t *testing.T) {
 	b.Metadata = map[string]string{"project": "a&b"}
 	expired := makeE2BSandbox("expired", now, now.Add(-time.Second))
 	expired.Metadata = a.Metadata
-	st := &listStore{items: []*types.SandboxInfo{expired, a, b}}
+	native := makeE2BSandbox("native", now, now.Add(time.Hour))
+	native.EnvdAccessToken = ""
+	native.Metadata = a.Metadata
+	st := &listStore{items: []*types.SandboxInfo{expired, native, a, b}}
 	engine := newTestEngine(st, nil)
 
 	// The SDK passes an encoded query string as the metadata parameter.

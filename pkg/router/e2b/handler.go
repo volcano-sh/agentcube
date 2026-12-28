@@ -103,7 +103,11 @@ func (h *Handler) handleSetTimeout(c *gin.Context) {
 	if req == nil {
 		return
 	}
-	status, err := h.wmClient.UpdateSandboxTTL(c.Request.Context(), c.Param("sandboxID"), *req)
+	sb := h.activeSandbox(c)
+	if sb == nil {
+		return
+	}
+	status, err := h.wmClient.UpdateSandboxTTL(c.Request.Context(), sb.SessionID, *req)
 	if checkWMResponse(c, status, err) {
 		c.Status(http.StatusNoContent)
 	}
@@ -116,10 +120,6 @@ func (h *Handler) handleConnect(c *gin.Context) {
 	}
 	sb := h.activeSandbox(c)
 	if sb == nil {
-		return
-	}
-	if sb.EnvdVersion == "" {
-		respondError(c, http.StatusNotFound, "sandbox not found")
 		return
 	}
 
@@ -154,7 +154,11 @@ func bindTTL(c *gin.Context, req types.UpdateSandboxTTLRequest) *types.UpdateSan
 }
 
 func (h *Handler) handleDeleteSandbox(c *gin.Context) {
-	status, err := h.wmClient.DeleteSandbox(c.Request.Context(), c.Param("sandboxID"))
+	sb := h.e2bSandbox(c)
+	if sb == nil {
+		return
+	}
+	status, err := h.wmClient.DeleteSandbox(c.Request.Context(), sb.SessionID)
 	if checkWMResponse(c, status, err) {
 		c.Status(http.StatusNoContent)
 	}
@@ -187,14 +191,26 @@ func (h *Handler) respondSandboxDetail(c *gin.Context) {
 	}
 }
 
-func (h *Handler) activeSandbox(c *gin.Context) *types.SandboxInfo {
+func (h *Handler) e2bSandbox(c *gin.Context) *types.SandboxInfo {
 	sandboxID := c.Param("sandboxID")
 	sb, err := h.storeClient.GetSandboxBySessionID(c.Request.Context(), sandboxID)
 	if err != nil {
 		respondStoreError(c, sandboxID, err)
 		return nil
 	}
-	if sb == nil || !sb.IsActive(time.Now()) {
+	if !sb.IsE2B() {
+		respondError(c, http.StatusNotFound, "sandbox not found")
+		return nil
+	}
+	return sb
+}
+
+func (h *Handler) activeSandbox(c *gin.Context) *types.SandboxInfo {
+	sb := h.e2bSandbox(c)
+	if sb == nil {
+		return nil
+	}
+	if !sb.IsActive(time.Now()) {
 		respondError(c, http.StatusNotFound, "sandbox not found")
 		return nil
 	}

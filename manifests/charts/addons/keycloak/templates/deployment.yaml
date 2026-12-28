@@ -169,21 +169,32 @@ spec:
             {{- end }}
           # Keycloak's JVM + realm import takes 60-90s. The startup probe gives a 300s
           # window before liveness checks begin, preventing premature pod restarts.
+          # The management port serves HTTPS whenever a certificate is configured, even
+          # with proxy.httpEnabled, so the probes follow tls.existingSecret.
           startupProbe:
             httpGet:
               path: /health/started
               port: management
+              {{- if .Values.tls.existingSecret }}
+              scheme: HTTPS
+              {{- end }}
             failureThreshold: 30
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /health/live
               port: management
+              {{- if .Values.tls.existingSecret }}
+              scheme: HTTPS
+              {{- end }}
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /health/ready
               port: management
+              {{- if .Values.tls.existingSecret }}
+              scheme: HTTPS
+              {{- end }}
             periodSeconds: 10
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

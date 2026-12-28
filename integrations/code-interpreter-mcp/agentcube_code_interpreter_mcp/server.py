@@ -121,6 +121,28 @@ def _drop_session_cache(session_id: str) -> None:
         _SESSIONS.pop(session_id, None)
 
 
+def _run_in_new_session(client: Any, session_reuse: bool, op: Callable[[Any], Any]) -> Any:
+    """Run ``op`` in a sandbox created for this call.
+
+    On failure the caller never gets the new session_id back, so with
+    ``session_reuse`` stop the sandbox instead of leaving it cached until it
+    times out. Without it, ``_cleanup_after_call`` already stops the sandbox.
+    """
+    # Read first: the client clears session_id when Router reports the session missing.
+    new_session_id = client.session_id
+    try:
+        return op(client)
+    except Exception:
+        if session_reuse:
+            if new_session_id:
+                _drop_session_cache(new_session_id)
+            try:
+                client.stop()
+            except Exception:
+                pass
+        raise
+
+
 def _call_with_session_recovery(
     session_id: Optional[str],
     session_reuse: bool,
@@ -134,12 +156,13 @@ def _call_with_session_recovery(
     meta: dict[str, Any] = {}
     client = _client_for_call(session_id, session_reuse, cfg, CodeInterpreterClient)
     try:
+        if not session_id:
+            out = _run_in_new_session(client, session_reuse, op)
+            return out, meta, client.session_id or ""
         try:
             out = op(client)
             return out, meta, client.session_id or ""
         except SessionNotFoundError:
-            if not session_id:
-                raise
             _drop_session_cache(session_id)
             try:
                 client.stop()
@@ -151,19 +174,7 @@ def _call_with_session_recovery(
             meta["hint"] = (
                 "Old session expired or missing; new sandbox below. "
             )
-            try:
-                out = op(client)
-            except Exception:
-                # The caller never gets this session_id back, so stop the new
-                # sandbox instead of leaving it cached until it times out.
-                if session_reuse:
-                    if client.session_id:
-                        _drop_session_cache(client.session_id)
-                    try:
-                        client.stop()
-                    except Exception:
-                        pass
-                raise
+            out = _run_in_new_session(client, session_reuse, op)
             return out, meta, client.session_id or ""
     except CommandExecutionError as exc:
         # Expected sandbox failures must remain visible to MCP clients.

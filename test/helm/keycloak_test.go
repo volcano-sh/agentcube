@@ -22,12 +22,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// TestKeycloakProbeScheme checks that the probes use the scheme of Keycloak's
-// management port, which switches to HTTPS when a certificate is configured. An
-// empty scheme means HTTP.
-func TestKeycloakProbeScheme(t *testing.T) {
+// TestKeycloakProbes checks that the probes target Keycloak's management port
+// with the scheme it uses, which switches to HTTPS when a certificate is
+// configured. An empty scheme means HTTP.
+func TestKeycloakProbes(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is required for chart rendering tests")
 	}
@@ -62,11 +63,13 @@ func TestKeycloakProbeScheme(t *testing.T) {
 			require.True(t, ok, "missing deployment keycloak")
 			require.Len(t, deployment.Spec.Template.Spec.Containers, 1)
 			container := deployment.Spec.Template.Spec.Containers[0]
+			require.Contains(t, container.Ports, corev1.ContainerPort{Name: "management", ContainerPort: 9000, Protocol: corev1.ProtocolTCP})
 			for name, probe := range map[string]*corev1.Probe{
 				"startup": container.StartupProbe, "liveness": container.LivenessProbe, "readiness": container.ReadinessProbe,
 			} {
 				require.NotNil(t, probe, name)
 				require.NotNil(t, probe.HTTPGet, name)
+				require.Equal(t, intstr.FromString("management"), probe.HTTPGet.Port, name)
 				require.Equal(t, tc.scheme, probe.HTTPGet.Scheme, name)
 			}
 		})

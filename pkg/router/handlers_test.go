@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -364,8 +365,11 @@ func TestHandleInvoke_ReturnsSessionID(t *testing.T) {
 		t.Cleanup(upstream.Close)
 		return upstream.URL
 	}
-	refused := httptest.NewServer(http.NotFoundHandler())
-	refused.Close()
+	refusingTransport := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		},
+	}
 
 	server, err := NewServer(&Config{Port: "8080"})
 	if err != nil {
@@ -376,22 +380,24 @@ func TestHandleInvoke_ReturnsSessionID(t *testing.T) {
 	defer front.Close()
 
 	tests := []struct {
-		name     string
-		endpoint string
-		want     int
+		name      string
+		endpoint  string
+		transport *http.Transport
+		want      int
 	}{
 		{"upstream succeeds", newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
 			// The Router's value must replace one sent by the sandbox.
 			w.Header().Set(sessionIDHeader, "from-sandbox")
-		}), http.StatusOK},
+		}), &http.Transport{}, http.StatusOK},
 		{"upstream returns an error", newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
-		}), http.StatusInternalServerError},
+		}), &http.Transport{}, http.StatusInternalServerError},
 		{"upstream drops the connection", newUpstream(t, func(http.ResponseWriter, *http.Request) {
 			panic(http.ErrAbortHandler)
-		}), http.StatusServiceUnavailable},
-		{"upstream refuses the connection", refused.URL, http.StatusBadGateway},
-		{"no entry point", "", http.StatusNotFound},
+		}), &http.Transport{}, http.StatusServiceUnavailable},
+		// The server is up so the preflight check passes and the proxy gets the error.
+		{"upstream refuses the connection", newUpstream(t, http.NotFound), refusingTransport, http.StatusBadGateway},
+		{"no entry point", "", &http.Transport{}, http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -400,6 +406,8 @@ func TestHandleInvoke_ReturnsSessionID(t *testing.T) {
 				sandbox.EntryPoints = []types.SandboxEntryPoint{{Endpoint: tt.endpoint, Path: "/"}}
 			}
 			server.sessionManager = &mockSessionManager{sandbox: sandbox}
+			server.httpTransport = tt.transport
+			defer tt.transport.CloseIdleConnections()
 
 			// No session ID in the request, so the response is the only place to learn it.
 			resp, err := http.Post(front.URL+"/v1/namespaces/default/agent-runtimes/test-agent/invocations/run", "application/json", nil)

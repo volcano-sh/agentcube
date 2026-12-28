@@ -30,6 +30,34 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
+// TestSPIREServerDataVolumeWritable checks that the non-root SPIRE Server can
+// write to its data volume when the storage provisions it owned by root.
+func TestSPIREServerDataVolumeWritable(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is required for chart rendering tests")
+	}
+	output, err := exec.Command("helm", "template", "agentcube", "../../manifests/charts/base",
+		"--set", "spire.enabled=true", "--show-only", "templates/spire/spire-server.yaml").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+
+	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(output), 4096)
+	for {
+		var sts appsv1.StatefulSet
+		err := decoder.Decode(&sts)
+		require.NotEqual(t, io.EOF, err, "missing StatefulSet spire-server")
+		require.NoError(t, err)
+		if sts.Kind != "StatefulSet" {
+			continue
+		}
+		require.Equal(t, "spire-server", sts.Name)
+		securityContext := sts.Spec.Template.Spec.SecurityContext
+		require.NotNil(t, securityContext)
+		require.NotNil(t, securityContext.FSGroup)
+		require.EqualValues(t, 1000, *securityContext.FSGroup)
+		return
+	}
+}
+
 // TestSPIREStartup renders real Helm output and checks the certificate startup gate.
 func TestSPIREStartup(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {

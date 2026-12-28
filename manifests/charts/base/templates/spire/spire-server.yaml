@@ -66,6 +66,9 @@ spec:
         app: spire-server
     spec:
       serviceAccountName: spire-server
+      securityContext:
+        # The SPIRE Server image runs as UID/GID 1000 and must write to the spire-data volume.
+        fsGroup: 1000
       containers:
         - name: spire-server
           image: "{{ .Values.spire.server.image.repository }}:{{ .Values.spire.server.image.tag }}"

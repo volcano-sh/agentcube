@@ -59,12 +59,15 @@ func (s *Server) handleHealthReady(c *gin.Context) {
 	})
 }
 
+// sessionIDHeader carries the session ID in invocation requests and responses.
+const sessionIDHeader = "x-agentcube-session-id"
+
 // handleInvoke is a private helper function that handles invocation requests for both agents and code interpreters
 func (s *Server) handleInvoke(c *gin.Context, namespace, name, path, kind string) {
 	klog.V(4).Infof("%s invoke request: namespace=%s, name=%s, path=%s", kind, namespace, name, path)
 
 	// Extract session ID from header
-	sessionID := c.GetHeader("x-agentcube-session-id")
+	sessionID := c.GetHeader(sessionIDHeader)
 
 	// Get sandbox info from session manager
 	sandbox, err := s.sessionManager.GetSandboxBySession(c.Request.Context(), sessionID, namespace, name, kind)
@@ -368,9 +371,12 @@ func configureProxyErrorHandler(proxy *httputil.ReverseProxy, c *gin.Context, se
 	}
 }
 
-func configureProxyResponse(proxy *httputil.ReverseProxy, sessionID string) {
+func configureProxyResponse(proxy *httputil.ReverseProxy, c *gin.Context, sessionID string) {
 	proxy.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Set("x-agentcube-session-id", sessionID)
+		// ReverseProxy appends the upstream headers to the ones already set on
+		// the writer, so drop ours to return the session ID only once.
+		c.Writer.Header().Del(sessionIDHeader)
+		resp.Header.Set(sessionIDHeader, sessionID)
 		return nil
 	}
 }
@@ -393,6 +399,10 @@ func (s *Server) handleCodeInterpreterInvoke(c *gin.Context) {
 
 // forwardToSandbox forwards the request to the specified sandbox endpoint
 func (s *Server) forwardToSandbox(c *gin.Context, sandbox *types.SandboxInfo, path string) {
+	// Return the session ID even if forwarding fails. The sandbox may have been
+	// created for this request, and without its ID a retry creates another one.
+	c.Header(sessionIDHeader, sandbox.SessionID)
+
 	targetURL, ok := s.resolveSandboxTarget(c, sandbox, path)
 	if !ok {
 		return
@@ -409,7 +419,7 @@ func (s *Server) forwardToSandbox(c *gin.Context, sandbox *types.SandboxInfo, pa
 
 	configureProxyRewrite(proxy, c, targetURL, path, jwtToken, sandbox.SessionID)
 	configureProxyErrorHandler(proxy, c, sandbox.SessionID)
-	configureProxyResponse(proxy, sandbox.SessionID)
+	configureProxyResponse(proxy, c, sandbox.SessionID)
 
 	// Use the proxy to serve the request
 	proxy.ServeHTTP(c.Writer, c.Request)

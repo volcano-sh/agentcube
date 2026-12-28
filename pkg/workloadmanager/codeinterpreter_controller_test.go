@@ -134,6 +134,61 @@ func TestEnsureSandboxWarmPoolReplicas(t *testing.T) {
 	assert.Equal(t, newSize, *pool.Spec.Replicas)
 }
 
+func TestEnsureSandboxWarmPoolRecreatesStaleSandboxes(t *testing.T) {
+	ci := testCodeInterpreterWithWarmPool()
+	reconciler := newTestReconcilerWithObjects()
+	key := types.NamespacedName{Name: ci.Name, Namespace: ci.Namespace}
+
+	require.NoError(t, reconciler.ensureSandboxWarmPool(context.Background(), ci))
+	pool := &extensionsv1beta1.SandboxWarmPool{}
+	require.NoError(t, reconciler.Get(context.Background(), key, pool))
+	require.NotNil(t, pool.Spec.UpdateStrategy)
+	assert.Equal(t, extensionsv1beta1.RecreateSandboxWarmPoolUpdateStrategyType, pool.Spec.UpdateStrategy.Type)
+}
+
+func TestEnsureSandboxWarmPoolMigratesUpdateStrategy(t *testing.T) {
+	tests := []struct {
+		name     string
+		strategy *extensionsv1beta1.SandboxWarmPoolUpdateStrategy
+	}{
+		{name: "unset", strategy: nil},
+		{name: "empty type", strategy: &extensionsv1beta1.SandboxWarmPoolUpdateStrategy{}},
+		{
+			name: "OnReplenish",
+			strategy: &extensionsv1beta1.SandboxWarmPoolUpdateStrategy{
+				Type: extensionsv1beta1.OnReplenishSandboxWarmPoolUpdateStrategyType,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ci := testCodeInterpreterWithWarmPool()
+			existing := &extensionsv1beta1.SandboxWarmPool{
+				ObjectMeta: metav1.ObjectMeta{Name: ci.Name, Namespace: ci.Namespace},
+				Spec: extensionsv1beta1.SandboxWarmPoolSpec{
+					Replicas:       ci.Spec.WarmPoolSize,
+					TemplateRef:    extensionsv1beta1.SandboxTemplateRef{Name: ci.Name},
+					UpdateStrategy: tt.strategy,
+				},
+			}
+			reconciler := newTestReconcilerWithObjects(existing)
+			key := types.NamespacedName{Name: ci.Name, Namespace: ci.Namespace}
+
+			require.NoError(t, reconciler.ensureSandboxWarmPool(context.Background(), ci))
+			pool := &extensionsv1beta1.SandboxWarmPool{}
+			require.NoError(t, reconciler.Get(context.Background(), key, pool))
+			require.NotNil(t, pool.Spec.UpdateStrategy)
+			assert.Equal(t, extensionsv1beta1.RecreateSandboxWarmPoolUpdateStrategyType, pool.Spec.UpdateStrategy.Type)
+
+			resourceVersion := pool.ResourceVersion
+			require.NoError(t, reconciler.ensureSandboxWarmPool(context.Background(), ci))
+			require.NoError(t, reconciler.Get(context.Background(), key, pool))
+			assert.Equal(t, resourceVersion, pool.ResourceVersion)
+		})
+	}
+}
+
 func TestEnsureSandboxTemplateUpdatesManagedNetworkPolicyToUnmanaged(t *testing.T) {
 	ci := testCodeInterpreterWithWarmPool()
 	existing := &extensionsv1beta1.SandboxTemplate{

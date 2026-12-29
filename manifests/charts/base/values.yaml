@@ -20,6 +20,10 @@ redis:
 router:
   replicas: 1
   debug: false
+
+
+  # klog -v verbosity: 0=Info, higher=more verbose (e.g. 2, 4).
+  logLevel: 0
   image:
     repository: ghcr.io/volcano-sh/agentcube-router
     pullPolicy: IfNotPresent
@@ -50,6 +54,8 @@ router:
 # AgentCube Workload Manager
 workloadmanager:
   replicas: 1
+  # klog -v verbosity; >=1 also enables controller-runtime debug logs.
+  logLevel: 0
   image:
     repository: ghcr.io/volcano-sh/workloadmanager
     pullPolicy: IfNotPresent

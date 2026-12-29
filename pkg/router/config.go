@@ -45,8 +45,10 @@ type Config struct {
 	// MaxConcurrentRequests limits the number of concurrent requests (0 = unlimited)
 	MaxConcurrentRequests int
 
-	// InitialConnectRetryCount is the number of preflight retries before proxying
-	// a request to a sandbox that is not yet accepting connections.
+	// InitialConnectRetryCount is the number of times to retry connecting to a
+	// sandbox that is not yet accepting connections, after the first attempt.
+	// With 0 there is nothing to retry, so no preflight dial is made and the
+	// proxy's own connect is the single attempt.
 	InitialConnectRetryCount int
 
 	// InitialConnectRetryInterval is the delay between preflight retries.

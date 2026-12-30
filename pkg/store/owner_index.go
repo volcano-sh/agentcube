@@ -41,9 +41,9 @@ local obj = cjson.decode(raw)
 if obj["status"] ~= "ready" then
 	return false
 end
-local curScore = redis.call("ZSCORE", KEYS[2], ARGV[1])
+local curScore = tonumber(redis.call("ZSCORE", KEYS[2], ARGV[1]))
 local nowScore = tonumber(ARGV[2])
-if not curScore or tonumber(curScore) <= nowScore then
+if not curScore or curScore <= nowScore then
 	return false
 end
 local idleScore = redis.call("ZSCORE", KEYS[3], ARGV[1])
@@ -51,8 +51,16 @@ if idleScore and tonumber(idleScore) <= nowScore then
 	return false
 end
 local newScore = tonumber(ARGV[3])
-if ARGV[5] == "1" and tonumber(curScore) >= newScore then
-	return raw
+if ARGV[5] == "1" then
+	-- Scores only distinguish whole seconds. Pad RFC3339Nano fractions
+	-- to nine digits so they compare correctly when the scores tie.
+	local function nanos(timestamp)
+		local digits = string.match(timestamp, "%.(%d+)") or ""
+		return string.sub(digits .. "000000000", 1, 9)
+	end
+	if curScore > newScore or (curScore == newScore and nanos(obj["expiresAt"]) >= nanos(ARGV[4])) then
+		return raw
+	end
 end
 obj["expiresAt"] = ARGV[4]
 local updated = cjson.encode(obj)

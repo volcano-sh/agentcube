@@ -25,6 +25,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	redisv9 "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/volcano-sh/agentcube/pkg/common/types"
 )
@@ -390,6 +391,43 @@ func TestRedisStore_UpdateSandboxExpiry(t *testing.T) {
 	assert.NoError(t, c.StoreSandbox(ctx, expired))
 	_, err = c.UpdateSandboxExpiry(ctx, "sess-expired", longer, true)
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestRedisStore_UpdateSandboxExpiryWithinSecond(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	early := base.Add(100 * time.Millisecond)
+	late := base.Add(900 * time.Millisecond)
+
+	for _, tc := range []struct {
+		name       string
+		current    time.Time
+		requested  time.Time
+		extendOnly bool
+		want       time.Time
+	}{
+		{"extend to later deadline", early, late, true, late},
+		{"keep later deadline", late, early, true, late},
+		{"keep equal deadline", early, early, true, early},
+		{"extend from whole second", base, early, true, early},
+		{"keep 100ms over 99ms", early, base.Add(99 * time.Millisecond), true, early},
+		{"extend by one nanosecond", early, early.Add(time.Nanosecond), true, early.Add(time.Nanosecond)},
+		{"set can shorten deadline", late, early, false, early},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newTestRedisClient(t)
+			t.Cleanup(func() { _ = c.Close() })
+			sb := newTestSandbox("sb-1", "sess-1", tc.current)
+			require.NoError(t, c.StoreSandbox(ctx, sb))
+
+			updated, err := c.UpdateSandboxExpiry(ctx, sb.SessionID, tc.requested, tc.extendOnly)
+			require.NoError(t, err)
+			stored, err := c.GetSandboxBySessionID(ctx, sb.SessionID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, updated.ExpiresAt)
+			assert.Equal(t, tc.want, stored.ExpiresAt)
+		})
+	}
 }
 
 func TestRedisStore_ListActiveSandboxes(t *testing.T) {

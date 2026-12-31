@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'manifests/charts/base/**'
+      - 'manifests/charts/addons/**'
       - 'test/helm/**'
       - '.github/workflows/helm.yml'
       - 'go.mod'

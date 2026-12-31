@@ -79,7 +79,7 @@ func TestDataPlaneRouting(t *testing.T) {
 		t.Run(tt.host, func(t *testing.T) {
 			st := newProxyStore()
 			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				assert.Equal(t, tt.target, r.Host)
+				assert.Equal(t, tt.host, r.Host)
 				assert.Equal(t, []string{testID}, st.refreshed)
 				assert.Equal(t, tt.host, r.Header.Get("X-Forwarded-Host"))
 				assert.Equal(t, "http", r.Header.Get("X-Forwarded-Proto"))
@@ -197,9 +197,21 @@ func TestDataPlaneStreaming(t *testing.T) {
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ws" {
-			websocket.Handler(func(ws *websocket.Conn) {
-				_, _ = io.Copy(ws, ws)
-			}).ServeHTTP(w, r)
+			websocket.Server{
+				Handshake: func(cfg *websocket.Config, r *http.Request) error {
+					origin, err := websocket.Origin(cfg, r)
+					if err != nil {
+						return err
+					}
+					if origin == nil || origin.Host != r.Host {
+						return errors.New("cross-origin request")
+					}
+					return nil
+				},
+				Handler: func(ws *websocket.Conn) {
+					_, _ = io.Copy(ws, ws)
+				},
+			}.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
@@ -237,7 +249,7 @@ func TestDataPlaneStreaming(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-	cfg, err := websocket.NewConfig("ws://"+host+"/ws", "http://example.org/")
+	cfg, err := websocket.NewConfig("ws://"+host+"/ws", "http://"+host)
 	require.NoError(t, err)
 	ws, err := websocket.NewClient(cfg, conn)
 	require.NoError(t, err)

@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -352,6 +353,76 @@ func TestHandleInvoke_NoEntryPoints(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("Expected status code %d, got %d", http.StatusNotFound, w.Code)
+	}
+}
+
+func TestHandleInvoke_ReturnsSessionID(t *testing.T) {
+	setupEnv()
+	defer teardownEnv()
+
+	newUpstream := func(t *testing.T, handler http.HandlerFunc) string {
+		upstream := httptest.NewServer(handler)
+		t.Cleanup(upstream.Close)
+		return upstream.URL
+	}
+	refusingTransport := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		},
+	}
+
+	server, err := NewServer(&Config{Port: "8080"})
+	if err != nil {
+		t.Fatalf("Failed to create server: %v", err)
+	}
+	server.storeClient = &fakeStoreClient{}
+	front := httptest.NewServer(server.engine)
+	defer front.Close()
+
+	tests := []struct {
+		name      string
+		endpoint  string
+		transport *http.Transport
+		want      int
+	}{
+		{"upstream succeeds", newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+			// The Router's value must replace one sent by the sandbox.
+			w.Header().Set(sessionIDHeader, "from-sandbox")
+		}), &http.Transport{}, http.StatusOK},
+		{"upstream returns an error", newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}), &http.Transport{}, http.StatusInternalServerError},
+		{"upstream drops the connection", newUpstream(t, func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}), &http.Transport{}, http.StatusServiceUnavailable},
+		// The server is up so the preflight check passes and the proxy gets the error.
+		{"upstream refuses the connection", newUpstream(t, http.NotFound), refusingTransport, http.StatusBadGateway},
+		{"no entry point", "", &http.Transport{}, http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sandbox := &types.SandboxInfo{SandboxID: "test-sandbox", SessionID: "new-session", Name: "test-sandbox"}
+			if tt.endpoint != "" {
+				sandbox.EntryPoints = []types.SandboxEntryPoint{{Endpoint: tt.endpoint, Path: "/"}}
+			}
+			server.sessionManager = &mockSessionManager{sandbox: sandbox}
+			server.httpTransport = tt.transport
+			defer tt.transport.CloseIdleConnections()
+
+			// No session ID in the request, so the response is the only place to learn it.
+			resp, err := http.Post(front.URL+"/v1/namespaces/default/agent-runtimes/test-agent/invocations/run", "application/json", nil)
+			if err != nil {
+				t.Fatalf("Failed to make request: %v", err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.want {
+				t.Errorf("Expected status code %d, got %d", tt.want, resp.StatusCode)
+			}
+			if got := resp.Header.Values(sessionIDHeader); len(got) != 1 || got[0] != "new-session" {
+				t.Errorf("Expected session ID header [new-session], got %v", got)
+			}
+		})
 	}
 }
 

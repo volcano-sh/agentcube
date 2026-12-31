@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -282,7 +283,7 @@ func TestHandler_Connect(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, w.Code)
 			assert.Equal(t, sb.SessionID, wm.updatedID)
-			assert.Equal(t, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: tc.wantTTL}, wm.update)
+			assert.Equal(t, types.UpdateSandboxTTLRequest{Mode: "extend", TTL: &tc.wantTTL}, wm.update)
 			var detail SandboxDetail
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
 			assert.Equal(t, sb.SessionID, detail.SandboxID)
@@ -334,6 +335,24 @@ func TestHandler_ConnectSandboxDeletedDuringUpdate(t *testing.T) {
 	assert.JSONEq(t, `{"code":404,"message":"sandbox not found"}`, w.Body.String())
 }
 
+func TestHandler_SetTimeout(t *testing.T) {
+	sb := makeE2BSandbox("sess-1", time.Now(), time.Now().Add(time.Hour))
+	st := &fakeStore{byID: map[string]*types.SandboxInfo{sb.SessionID: sb}}
+	for _, timeout := range []int64{0, 1, 900} {
+		t.Run(fmt.Sprint(timeout), func(t *testing.T) {
+			wm := &fakeWorkloadManager{status: http.StatusOK}
+			w := httptest.NewRecorder()
+			body := fmt.Sprintf(`{"timeout":%d}`, timeout)
+			req := httptest.NewRequest(http.MethodPost, "/sandboxes/sess-1/timeout", strings.NewReader(body))
+			newTestEngine(st, wm).ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusNoContent, w.Code)
+			assert.Equal(t, "sess-1", wm.updatedID)
+			assert.Equal(t, types.UpdateSandboxTTLRequest{Mode: "set", TTL: &timeout}, wm.update)
+		})
+	}
+}
+
 func TestHandler_InvalidTimeout(t *testing.T) {
 	const (
 		timeout = "/sandboxes/sess-1/timeout"
@@ -341,6 +360,8 @@ func TestHandler_InvalidTimeout(t *testing.T) {
 	)
 	for _, tc := range []struct{ name, path, body string }{
 		{"missing", timeout, "{}"},
+		{"null", timeout, `{"timeout":null}`},
+		{"empty body", timeout, ""},
 		{"zero", connect, `{"timeout":0}`},
 		{"negative", timeout, `{"timeout":-1}`},
 		{"overflow", timeout, `{"timeout":9223372037}`},

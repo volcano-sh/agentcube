@@ -17,6 +17,7 @@ limitations under the License.
 package e2b
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -33,7 +34,10 @@ import (
 	"github.com/volcano-sh/agentcube/pkg/store"
 )
 
-const envdPort = 49983
+const (
+	envdPort              = 49983
+	activityUpdateTimeout = 5 * time.Second
+)
 
 // WithDataPlane dispatches sandbox hosts before Gin can match or redirect their paths.
 func (h *Handler) WithDataPlane(next http.Handler, transport http.RoundTripper) http.Handler {
@@ -118,10 +122,16 @@ func (h *Handler) proxySandbox(w http.ResponseWriter, r *http.Request, transport
 			proxyError(w, http.StatusBadGateway, "bad gateway")
 		},
 	}
+	// Deferred because ReverseProxy panics with http.ErrAbortHandler when the client closes a
+	// stream, and the request context is already canceled by then.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activityUpdateTimeout)
+		defer cancel()
+		if err := h.storeClient.UpdateSessionLastActivity(ctx, id, time.Now()); err != nil {
+			klog.V(2).Infof("E2B activity refresh after proxying %s failed: %v", id, err)
+		}
+	}()
 	proxy.ServeHTTP(w, r)
-	if err := h.storeClient.UpdateSessionLastActivity(ctx, id, time.Now()); err != nil {
-		klog.V(2).Infof("E2B activity refresh after proxying %s failed: %v", id, err)
-	}
 }
 
 func proxyError(w http.ResponseWriter, code int, message string) {

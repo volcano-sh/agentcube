@@ -247,3 +247,80 @@ func TestDataPlaneStreaming(t *testing.T) {
 	require.NoError(t, websocket.Message.Receive(ws, &reply))
 	assert.Equal(t, "hello", reply)
 }
+
+// activityStore records the context error seen by each activity update.
+type activityStore struct {
+	*fakeStore
+	updates chan error
+}
+
+func (s *activityStore) UpdateSessionLastActivity(ctx context.Context, _ string, _ time.Time) error {
+	s.updates <- ctx.Err()
+	return nil
+}
+
+func TestDataPlaneActivityAfterClientDisconnect(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		stream bool
+	}{
+		{"client closes a streamed response", true},
+		{"client gives up before the response starts", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			started := make(chan struct{})
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.stream {
+					_, _ = io.WriteString(w, "{}\n")
+					assert.NoError(t, http.NewResponseController(w).Flush())
+				}
+				close(started)
+				<-r.Context().Done()
+			}))
+			defer backend.Close()
+			_, port, err := net.SplitHostPort(backend.Listener.Addr().String())
+			require.NoError(t, err)
+			base := newProxyStore()
+			base.byID[testID].EntryPoints[0].Endpoint = "127.0.0.1:49983"
+			st := &activityStore{fakeStore: base.fakeStore, updates: make(chan error, 4)}
+			proxy := httptest.NewServer(NewHandler(st, nil).WithDataPlane(http.NotFoundHandler(), &http.Transport{}))
+			defer proxy.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxy.URL+"/health", nil)
+			require.NoError(t, err)
+			req.Host = port + "-" + testID + ".example.org"
+			received := make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				resp, err := proxy.Client().Do(req)
+				if err != nil {
+					return
+				}
+				defer resp.Body.Close()
+				if _, err := resp.Body.Read(make([]byte, 3)); err == nil {
+					close(received)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+			}()
+
+			require.NoError(t, <-st.updates, "update before proxying")
+			<-started
+			if tt.stream {
+				// Cancel only after the response has reached the client.
+				<-received
+			}
+			cancel()
+			<-done
+
+			select {
+			case err := <-st.updates:
+				assert.NoError(t, err, "update after the request must not use the canceled request context")
+			case <-time.After(5 * time.Second):
+				t.Error("activity was not updated after the client ended the request")
+			}
+		})
+	}
+}

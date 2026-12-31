@@ -1,3 +1,6 @@
+{{- if lt (int .Values.router.logLevel) 0 }}
+  {{- fail "router.logLevel must be >= 0" }}
+{{- end }}
 {{- if .Values.router.jwt.issuerUrl }}
 {{- if empty .Values.router.jwt.roleClaim }}
   {{- fail "router.jwt.roleClaim is required when router.jwt.issuerUrl is set" }}
@@ -98,6 +101,8 @@ spec:
             {{- end }}
           args:
             - --port={{ .Values.router.service.targetPort }}
+            - -v={{ .Values.router.logLevel }}
+            - --logtostderr
             {{- if .Values.router.debug }}
             - --debug
             {{- end }}

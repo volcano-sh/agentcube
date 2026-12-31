@@ -178,6 +178,52 @@ func TestListExpiredSandboxes(t *testing.T) {
 	}
 }
 
+func TestListExpiredSandboxes_ExactDeadline(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newTestRedisClient(t)
+	cutoff := time.Now().UTC().Truncate(time.Second).Add(100 * time.Millisecond)
+
+	// Redis breaks whole-second ties by session ID. Put the live sandbox first
+	// to catch a lookup that stops at the first future deadline.
+	due := newTestSandbox("sb-1", "sess-2", cutoff)
+	live := newTestSandbox("sb-2", "sess-1", cutoff.Add(800*time.Millisecond))
+	assert.NoError(t, c.StoreSandbox(ctx, due))
+	assert.NoError(t, c.StoreSandbox(ctx, live))
+
+	for _, tc := range []struct {
+		before time.Time
+		limit  int64
+		want   []*types.SandboxInfo
+	}{
+		{due.ExpiresAt.Add(-time.Millisecond), 1, nil},
+		{due.ExpiresAt, 1, []*types.SandboxInfo{due}},
+		{cutoff.Add(400 * time.Millisecond), 1, []*types.SandboxInfo{due}},
+		{live.ExpiresAt.Add(-time.Millisecond), 10, []*types.SandboxInfo{due}},
+		{live.ExpiresAt, 10, []*types.SandboxInfo{due, live}},
+	} {
+		expired, err := c.ListExpiredSandboxes(ctx, tc.before, tc.limit)
+		assert.NoError(t, err)
+		assert.ElementsMatch(t, tc.want, expired, "cutoff %v", tc.before)
+	}
+}
+
+func TestListExpiredSandboxes_LimitAcrossBatches(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newTestRedisClient(t)
+	before := time.Now().UTC().Truncate(time.Second).Add(500 * time.Millisecond)
+	first := newTestSandbox("sb-1", "sess-1", before.Add(-time.Second))
+	live := newTestSandbox("sb-2", "sess-2", before.Add(time.Millisecond))
+	due := newTestSandbox("sb-3", "sess-3", before)
+	another := newTestSandbox("sb-4", "sess-4", before)
+	for _, sb := range []*types.SandboxInfo{first, live, due, another} {
+		assert.NoError(t, c.StoreSandbox(ctx, sb))
+	}
+
+	expired, err := c.ListExpiredSandboxes(ctx, before, 2)
+	assert.NoError(t, err)
+	assert.Equal(t, []*types.SandboxInfo{first, due}, expired)
+}
+
 func TestListInactiveSandboxes(t *testing.T) {
 	ctx := context.Background()
 	c, _ := newTestRedisClient(t)

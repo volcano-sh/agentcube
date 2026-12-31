@@ -332,25 +332,43 @@ func (rs *redisStore) ListAllActiveSandboxes(ctx context.Context, namespace stri
 	return filterAndSortActiveSandboxes(ready, namespace, now), nil
 }
 
-// ListExpiredSandboxes returns up to limit sandboxes whose ExpiresAt is before.
-// It uses a sorted-set index and is linear in the number of results.
+// ListExpiredSandboxes returns up to limit sandboxes expiring at or before the cutoff.
 func (rs *redisStore) ListExpiredSandboxes(ctx context.Context, before time.Time, limit int64) ([]*types.SandboxInfo, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 
-	maxScore := before.Unix()
-	ids, err := rs.cli.ZRangeByScore(ctx, rs.expiryIndexKey, &redisv9.ZRangeBy{
-		Min:    "-inf",
-		Max:    fmt.Sprintf("%d", maxScore),
-		Offset: 0,
-		Count:  limit,
-	}).Result()
-	if err != nil {
-		return nil, fmt.Errorf("ListExpiredSandboxes: ZRangeByScore failed: %w", err)
+	query := &redisv9.ZRangeBy{
+		Min:   "-inf",
+		Max:   fmt.Sprintf("%d", before.Unix()),
+		Count: limit,
 	}
-
-	return rs.loadSandboxesBySessionIDs(ctx, ids)
+	// Redis orders deadlines within a second by session ID. A live sandbox
+	// can precede an expired one, so apply the limit after checking ExpiresAt.
+	var expired []*types.SandboxInfo
+	for {
+		ids, err := rs.cli.ZRangeByScore(ctx, rs.expiryIndexKey, query).Result()
+		if err != nil {
+			return nil, fmt.Errorf("ListExpiredSandboxes: ZRangeByScore failed: %w", err)
+		}
+		sandboxes, err := rs.loadSandboxesBySessionIDs(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, sb := range sandboxes {
+			if sb.ExpiresAt.After(before) {
+				continue
+			}
+			expired = append(expired, sb)
+			if int64(len(expired)) == limit {
+				return expired, nil
+			}
+		}
+		if int64(len(ids)) < query.Count {
+			return expired, nil
+		}
+		query.Offset += int64(len(ids))
+	}
 }
 
 // ListInactiveSandboxes returns up to limit sandboxes whose idle deadline is at

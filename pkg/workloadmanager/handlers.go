@@ -509,6 +509,9 @@ func (s *Server) markSandboxAsReady(ctx context.Context, storeCacheInfo *types.S
 		if isContextError(err) {
 			return err
 		}
+		if errors.Is(err, store.ErrNotFound) {
+			return errSandboxCreationTimeout
+		}
 		return api.NewInternalError(fmt.Errorf("initialize sandbox idle expiry failed: %w", err))
 	}
 	return nil

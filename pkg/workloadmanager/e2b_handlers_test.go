@@ -45,6 +45,7 @@ import (
 	cubeinformers "github.com/volcano-sh/agentcube/client-go/informers/externalversions"
 	runtimev1alpha1 "github.com/volcano-sh/agentcube/pkg/apis/runtime/v1alpha1"
 	"github.com/volcano-sh/agentcube/pkg/common/types"
+	"github.com/volcano-sh/agentcube/pkg/store"
 )
 
 func newE2BTestServer(t *testing.T, objects ...runtime.Object) (*Server, *recordingStore, *dynamicfake.FakeDynamicClient) {
@@ -276,15 +277,17 @@ func TestHandleE2BSandboxCreate_ExpiresDuringCreation(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
 		initDelay, storeDelay time.Duration
+		updateActivityErr     error
 	}{
-		{"during init", 5 * time.Second, 0},
-		{"during store write", 4900 * time.Millisecond, 200 * time.Millisecond},
+		{"during init", 5 * time.Second, 0, store.ErrNotFound},
+		{"during store write", 4900 * time.Millisecond, 200 * time.Millisecond, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				stubEntrypointDial(t, func(int, string) error { return nil })
 				srv, st, dc := newE2BTestServer(t, e2bCodeInterpreter("e2b-expire", nil))
 				st.updateActivityDelay = tc.storeDelay
+				st.updateActivityErr = tc.updateActivityErr
 				created := notifyDirectSandboxReady(t, srv, dc, "10.0.0.9")
 				srv.envdInit = func(context.Context, string, map[string]string, string) (string, error) {
 					time.Sleep(tc.initDelay)

@@ -203,6 +203,7 @@ type tokenCacheEntry struct {
 	authenticated bool
 	username      string
 	lastAccess    time.Time
+	tokenExpiry   time.Time // JWT exp claim; zero means no expiry parsed
 	element       *list.Element
 }
 
@@ -243,31 +244,43 @@ func (c *TokenCache) Get(token string) (found bool, authenticated bool, username
 		return false, false, ""
 	}
 
-	// Check if entry is expired; evict stale entries to prevent memory leak.
-	// This mirrors ClientCache.Get which correctly removes expired entries.
-	if time.Since(entry.lastAccess) > c.ttl {
-		c.lruList.Remove(entry.element)
-		delete(c.cache, token)
+	// Cached rejections use only the idle TTL, even after the JWT expires.
+	now := time.Now()
+	expired := entry.authenticated && !entry.tokenExpiry.IsZero() && !now.Before(entry.tokenExpiry)
+	if now.Sub(entry.lastAccess) > c.ttl || expired {
+		c.removeEntryLocked(entry)
 		return false, false, ""
 	}
 
-	// Move to front on access for proper LRU ordering and sliding TTL.
-	entry.lastAccess = time.Now()
+	entry.lastAccess = now
 	c.lruList.MoveToFront(entry.element)
 	return true, entry.authenticated, entry.username
 }
 
 // Set stores a token validation result in cache
 func (c *TokenCache) Set(token string, authenticated bool, username string) {
+	var expiry time.Time
+	if authenticated {
+		expiry = parseJWTExpiry(token)
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	now := time.Now()
+	if authenticated && !expiry.IsZero() && !now.Before(expiry) {
+		// An expired positive result must not displace a live entry.
+		c.removeEntryLocked(c.cache[token])
+		return
+	}
 
 	// Check if entry already exists
 	if entry, exists := c.cache[token]; exists {
 		// Update existing entry
 		entry.authenticated = authenticated
 		entry.username = username
-		entry.lastAccess = time.Now()
+		entry.lastAccess = now
+		entry.tokenExpiry = expiry
 		c.lruList.MoveToFront(entry.element)
 		return
 	}
@@ -282,7 +295,8 @@ func (c *TokenCache) Set(token string, authenticated bool, username string) {
 		token:         token,
 		authenticated: authenticated,
 		username:      username,
-		lastAccess:    time.Now(),
+		lastAccess:    now,
+		tokenExpiry:   expiry,
 	}
 	entry.element = c.lruList.PushFront(entry)
 	c.cache[token] = entry
@@ -293,13 +307,17 @@ func (c *TokenCache) Remove(token string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	entry, exists := c.cache[token]
-	if !exists {
+	c.removeEntryLocked(c.cache[token])
+}
+
+// removeEntryLocked removes an entry from both indexes with c.mu held.
+func (c *TokenCache) removeEntryLocked(entry *tokenCacheEntry) {
+	if entry == nil {
 		return
 	}
 
 	c.lruList.Remove(entry.element)
-	delete(c.cache, token)
+	delete(c.cache, entry.token)
 }
 
 // evictOldest removes the oldest entry from cache (must be called with lock held)
@@ -310,8 +328,7 @@ func (c *TokenCache) evictOldest() {
 	}
 	// nolint:errcheck
 	entry := back.Value.(*tokenCacheEntry)
-	c.lruList.Remove(back)
-	delete(c.cache, entry.token)
+	c.removeEntryLocked(entry)
 }
 
 // Size returns the current number of entries in cache

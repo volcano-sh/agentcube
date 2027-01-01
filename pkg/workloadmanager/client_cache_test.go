@@ -581,6 +581,40 @@ func TestTokenCache_SetSkipsExpiredJWT(t *testing.T) {
 	assert.Equal(t, "alice", username)
 }
 
+func TestTokenCache_NegativeResultsUseIdleTTLRegardlessOfJWTExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(2, time.Minute)
+		now := time.Now()
+		expired := createTestJWT(now.Add(-time.Minute).Unix())
+		expiring := createTestJWT(now.Add(30 * time.Second).Unix())
+		cache.Set(expired, false, "")
+		cache.Set(expiring, false, "")
+
+		time.Sleep(40 * time.Second)
+		for _, token := range []string{expired, expiring} {
+			found, authenticated, _ := cache.Get(token)
+			assert.True(t, found, "a cached rejection should avoid another TokenReview")
+			assert.False(t, authenticated)
+		}
+
+		time.Sleep(2 * time.Minute)
+		found, _, _ := cache.Get(expired)
+		assert.False(t, found, "the idle TTL still applies to cached rejections")
+	})
+}
+
+func TestTokenCache_SetRemovesExpiredAuthenticatedEntry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewTokenCache(1, 10*time.Minute)
+		token := createTestJWT(time.Now().Add(time.Minute).Unix())
+		cache.Set(token, true, "alice")
+		time.Sleep(time.Minute)
+		cache.Set(token, true, "alice")
+		assert.Zero(t, cache.Size())
+		assert.Zero(t, cache.lruList.Len())
+	})
+}
+
 func TestTokenCache_JWTExpiryOverridesSlidingTTL(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cache := NewTokenCache(1, 10*time.Minute)

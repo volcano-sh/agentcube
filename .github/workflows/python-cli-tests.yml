@@ -1,0 +1,52 @@
+name: Python CLI Tests
+
+on:
+  push:
+    # Exclude branches created by Dependabot to avoid triggering current workflow
+    # for PRs initiated by Dependabot.
+    branches-ignore:
+      - 'dependabot/**'
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  python-cli-tests:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cmd/cli
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Filter paths
+        id: changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            cli:
+              - 'cmd/cli/**'
+              - '.github/workflows/python-cli-tests.yml'
+
+      - name: Setup Python
+        if: steps.changes.outputs.cli == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.changes.outputs.cli == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+          pip install -e .
+
+      - name: Run unit tests
+        if: steps.changes.outputs.cli == 'true'
+        run: |
+          python -m pytest tests/ -v

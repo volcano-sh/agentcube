@@ -11,6 +11,7 @@ import os
 import tempfile
 from typing import TYPE_CHECKING
 
+import requests
 from deepagents.backends.protocol import (
     ExecuteResponse,
     FileDownloadResponse,
@@ -25,6 +26,21 @@ if TYPE_CHECKING:
 def _normalize_remote_path(path: str) -> str:
     """Map paths from Deep Agents (often absolute) to session workspace-relative paths."""
     return path.replace("\\", "/").strip().lstrip("/")
+
+
+def _download_error(exc: Exception) -> str:
+    if (
+        isinstance(exc, requests.HTTPError)
+        and exc.response is not None
+        and exc.response.status_code == 404
+    ):
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("error") == "File not found":
+            return "file_not_found"
+    return str(exc)
 
 
 class AgentcubeSandbox(BaseSandbox):
@@ -103,7 +119,7 @@ class AgentcubeSandbox(BaseSandbox):
                     self._client.download_file(rel, tmp_path)
                 except Exception as e:  # noqa: BLE001
                     responses.append(
-                        FileDownloadResponse(path=path, content=None, error=str(e))
+                        FileDownloadResponse(path=path, content=None, error=_download_error(e))
                     )
                     continue
                 with open(tmp_path, "rb") as f:

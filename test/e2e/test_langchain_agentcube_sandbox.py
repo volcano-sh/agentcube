@@ -139,6 +139,22 @@ class TestLangchainAgentcubeSandboxE2E(unittest.TestCase):
             self.assertEqual(dl[0].content, marker)
             print("[LangChain sandbox E2E] absolute path normalized ok")
 
+    @_skip_if_mtls
+    def test_sandbox_download_missing_file(self):
+        with CodeInterpreterClient(
+            name="e2e-code-interpreter",
+            namespace=self.namespace,
+            workload_manager_url=self.workload_manager_url,
+            router_url=self.router_url,
+            auth_token=self.api_token,
+            verbose=True,
+        ) as client:
+            backend = AgentcubeSandbox(client=client)
+            dl = backend.download_files([f"/lc_missing_{os.getpid()}.txt"])
+            self.assertEqual(dl[0].error, "file_not_found")
+            self.assertIsNone(dl[0].content)
+            print("[LangChain sandbox E2E] missing file reported as file_not_found")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
